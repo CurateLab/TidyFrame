@@ -147,8 +147,10 @@ pub fn build(items: &[Item], threshold: u32, fine: &dyn Fn(&[usize]) -> Vec<Opti
     }
     for idxs in sim.values().filter(|g| g.len() > 1) {
         let best = *idxs.iter().reduce(|a, b| if better(&items[*b], &items[*a]) { b } else { a }).unwrap();
+        let best_hash = items[best].analysis.dhash.unwrap();
         for &i in idxs {
-            if i != best {
+            // Schutz gegen Ketten (A~B, B~C, aber A≁C): jedes Mitglied muss dem Original selbst nahe sein.
+            if i != best && hamming(best_hash, items[i].analysis.dhash.unwrap()) <= maybe {
                 moves.push(PlannedMove {
                     from: items[i].file.path.clone(),
                     bucket: Bucket::Similar,

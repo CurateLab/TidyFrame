@@ -53,7 +53,8 @@ fn main() -> anyhow::Result<()> {
         gui::run(a.folder, a.start).map_err(|e| anyhow::anyhow!("{e}"))?;
         return Ok(());
     }
-    tidyframe::log::set_stderr(a.verbose);
+    // Ohne Terminal (Pipe/Skript) laufen Protokollzeilen direkt auf stderr, sonst zeigt sie das Dashboard.
+    tidyframe::log::set_stderr(!std::io::IsTerminal::is_terminal(&std::io::stderr()));
     let root = a.folder.unwrap();
     if a.undo {
         println!("{} Dateien zurückgeholt", execute::undo_last(&root)?);
@@ -66,15 +67,20 @@ fn main() -> anyhow::Result<()> {
     let budget = Budget::new(a.limit);
     println!("Rechenkerne: {} von {} ({} %)", budget.threads(), budget.cores(), budget.percent());
     let progress = Arc::new(Progress::default());
-    let p2 = progress.clone();
-    let h = std::thread::spawn(move || {
-        while p2.step() != pipeline::Step::Done {
-            eprint!("\r{:?} {:.0} %  {:.1}/s   ", p2.step(), p2.percent(), p2.rate());
-            std::thread::sleep(std::time::Duration::from_millis(500));
-        }
-    });
-    let rep = pipeline::run(&cfg, &budget, &progress)?;
-    let _ = h.join();
+    use std::io::IsTerminal;
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let live = std::io::stderr().is_terminal();
+    let h = if live {
+        Some(tidyframe::cli::dashboard(progress.clone(), budget.clone(), stop.clone(), a.verbose))
+    } else {
+        None
+    };
+    let result = pipeline::run(&cfg, &budget, &progress);
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    if let Some(h) = h {
+        let _ = h.join();
+    }
+    let rep = result?;
     eprintln!();
     println!("Gefunden: {}", rep.scanned);
     for b in ALL_BUCKETS {

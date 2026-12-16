@@ -1,4 +1,5 @@
 //! TidyFrame: Kernbibliothek des Foto-Sortierers.
+pub mod cli;
 pub mod config;
 pub mod execute;
 pub mod gui;

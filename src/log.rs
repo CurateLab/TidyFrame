@@ -96,6 +96,14 @@ pub fn set_stderr(on: bool) {
     state().lock().unwrap().stderr = on;
 }
 
+/// Neue Einträge seit `last` (laufende Nummer); gibt sie samt neuer Nummer zurück.
+pub fn since(last: u64, min: Level) -> (Vec<Entry>, u64) {
+    let s = state().lock().unwrap();
+    let first = s.total - s.entries.len() as u64;
+    let skip = last.saturating_sub(first) as usize;
+    (s.entries.iter().skip(skip).filter(|e| e.level >= min).cloned().collect(), s.total)
+}
+
 pub fn clear() {
     state().lock().unwrap().entries.clear();
 }

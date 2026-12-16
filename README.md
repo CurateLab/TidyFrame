@@ -35,6 +35,8 @@ tidyframe.exe D:\Fotos --limit 50 --lang en --threshold 6 --verbose   # Protokol
 tidyframe.exe D:\Fotos --gui --start  # Oberfläche öffnen und sofort Plan erstellen
 ```
 
+In der Konsole zeigt TidyFrame ein Live-Dashboard (farbige Balken für CPU, RAM, GPU, Datenträger, Stufe, Fortschritt, Restzeit) und die wichtigsten Protokollzeilen.
+
 Ordner kann auch per Drag-and-Drop auf das Fenster gezogen werden.
 
 ## Bauen

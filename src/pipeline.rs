@@ -287,13 +287,22 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
     if progress.cancel.load(Ordering::SeqCst) {
         return cancelled(&files, &an);
     }
-    for m in &moves {
+    const SHOWN: usize = 25;
+    for (n, m) in moves.iter().enumerate() {
         let why = match (m.bucket, &m.keep) {
             (Bucket::Duplicates, Some(k)) => format!("identischer Inhalt wie {}", k.display()),
             (Bucket::Similar, Some(k)) => format!("ähnlich zu {}", k.display()),
             _ => "Datei defekt".to_string(),
         };
-        log::info(format!("Plan: {} → {} ({why})", m.from.display(), m.bucket.dir(cfg.lang)));
+        let line = format!("Plan: {} → {} ({why})", m.from.display(), m.bucket.dir(cfg.lang));
+        if n < SHOWN {
+            log::info(line);
+        } else {
+            log::debug(line);
+        }
+    }
+    if moves.len() > SHOWN {
+        log::info(format!("… und {} weitere Verschiebungen (alle sichtbar im Protokoll-Filter „Alles“ bzw. mit --verbose)", moves.len() - SHOWN));
     }
     log::info(format!("Plan fertig: {} Verschiebungen bei {} Bildern", moves.len(), files.len()));
 
