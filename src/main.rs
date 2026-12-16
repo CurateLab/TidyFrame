@@ -11,34 +11,34 @@ extern "system" {
     fn FreeConsole() -> i32;
 }
 
-/// Offline-Foto-Sortierer. Ohne Ordner startet die Oberfläche.
+/// Offline photo sorter / Offline-Foto-Sortierer. Without a folder the GUI starts / Ohne Ordner startet die Oberfläche.
 #[derive(Parser)]
 #[command(version, about)]
 struct Args {
-    /// Ordner, der sortiert werden soll
+    /// Folder to sort / Ordner, der sortiert werden soll
     folder: Option<PathBuf>,
-    /// Wirklich verschieben (ohne diese Option nur Trockenlauf)
+    /// Really move files (without it: dry run only) / Wirklich verschieben (sonst nur Trockenlauf)
     #[arg(long)]
     apply: bool,
-    /// Letzten Lauf rückgängig machen
+    /// Undo the last run / Letzten Lauf rückgängig machen
     #[arg(long)]
     undo: bool,
-    /// Sprache der Ordnernamen: de oder en
+    /// Language of folder names and messages: de or en / Sprache: de oder en
     #[arg(long, default_value = "de")]
     lang: String,
-    /// Anteil des PCs in Prozent (1-100)
+    /// Share of the PC in percent (1-100) / Anteil des PCs in Prozent
     #[arg(long, default_value_t = 75)]
     limit: usize,
-    /// Ähnlichkeit: maximaler Abstand 0-64
+    /// Similarity: maximum distance 0-64 / Ähnlichkeit: maximaler Abstand
     #[arg(long, default_value_t = 6)]
     threshold: u32,
-    /// Protokoll auf stderr ausgeben
+    /// Show debug log lines / Detail-Protokoll anzeigen
     #[arg(long)]
     verbose: bool,
-    /// In der Oberfläche sofort starten
+    /// Start immediately in the GUI / In der Oberfläche sofort starten
     #[arg(long)]
     start: bool,
-    /// Oberfläche starten (auch mit Ordner)
+    /// Open the GUI (also with folder) / Oberfläche starten
     #[arg(long)]
     gui: bool,
 }
@@ -54,10 +54,11 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     // Ohne Terminal (Pipe/Skript) laufen Protokollzeilen direkt auf stderr, sonst zeigt sie das Dashboard.
+    tidyframe::config::set_lang(Lang::parse(&a.lang));
     tidyframe::log::set_stderr(!std::io::IsTerminal::is_terminal(&std::io::stderr()));
     let root = a.folder.unwrap();
     if a.undo {
-        println!("{} Dateien zurückgeholt", execute::undo_last(&root)?);
+        println!("{}", tidyframe::tr!("{} Dateien zurückgeholt", "{} files restored", execute::undo_last(&root)?));
         return Ok(());
     }
     let mut cfg = Config::new(root);
@@ -65,7 +66,7 @@ fn main() -> anyhow::Result<()> {
     cfg.lang = Lang::parse(&a.lang);
     cfg.similar_threshold = a.threshold;
     let budget = Budget::new(a.limit);
-    println!("Rechenkerne: {} von {} ({} %)", budget.threads(), budget.cores(), budget.percent());
+    println!("{}", tidyframe::tr!("Rechenkerne: {} von {} ({} %)", "Cores: {} of {} ({} %)", budget.threads(), budget.cores(), budget.percent()));
     let progress = Arc::new(Progress::default());
     use std::io::IsTerminal;
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -82,10 +83,10 @@ fn main() -> anyhow::Result<()> {
     }
     let rep = result?;
     eprintln!();
-    println!("Gefunden: {}", rep.scanned);
+    println!("{}", tidyframe::tr!("Gefunden: {}", "Found: {}", rep.scanned));
     for b in ALL_BUCKETS {
         println!("{}: {}", b.dir(cfg.lang), rep.count(b));
     }
-    println!("{}", if rep.dry_run { "Trockenlauf: nichts verschoben (mit --apply ausführen)".to_string() } else { format!("Verschoben: {}", rep.applied) });
+    println!("{}", if rep.dry_run { tidyframe::tr!("Trockenlauf: nichts verschoben (mit --apply ausführen)", "Dry run: nothing moved (run with --apply)") } else { tidyframe::tr!("Verschoben: {}", "Moved: {}", rep.applied) });
     Ok(())
 }

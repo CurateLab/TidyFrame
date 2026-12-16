@@ -171,6 +171,7 @@ fn load_color(pct: f32) -> Color32 {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _f: &mut eframe::Frame) {
+        crate::config::set_lang(self.lang);
         if self.last_sample.elapsed() > Duration::from_millis(1000) {
             self.stats = self.monitor.sample();
             self.last_sample = Instant::now();
@@ -263,21 +264,21 @@ impl App {
                         ui.label("CPU");
                         if ui.add(egui::Slider::new(&mut self.limit, 1..=100).suffix(" %").trailing_fill(true)).changed() {
                             self.budget.set_percent(self.limit);
-                            log::info(format!("CPU-Anteil auf {} % gestellt ({} von {} Kernen)", self.limit, self.budget.threads(), self.budget.cores()));
+                            log::info(crate::tr!("CPU-Anteil auf {} % gestellt ({} von {} Kernen)", "CPU share set to {} % ({} of {} cores)", self.limit, self.budget.threads(), self.budget.cores()));
                         }
                     });
                     ui.horizontal_wrapped(|ui| {
                         ui.label("RAM");
                         if ui.add(egui::Slider::new(&mut self.ram_limit, 1..=90).suffix(" %").trailing_fill(true)).changed() {
                             self.budget.set_ram_percent(self.ram_limit);
-                            log::info(format!("RAM-Limit auf {} % gestellt ({} MB für Bilddaten)", self.ram_limit, self.budget.ram_cap_bytes() / 1_048_576));
+                            log::info(crate::tr!("RAM-Limit auf {} % gestellt ({} MB für Bilddaten)", "RAM limit set to {} % ({} MB for image data)", self.ram_limit, self.budget.ram_cap_bytes() / 1_048_576));
                         }
                     });
                     ui.horizontal_wrapped(|ui| {
                         ui.label("GPU");
                         if ui.add(egui::Slider::new(&mut self.gpu_limit, 1..=100).suffix(" %").trailing_fill(true)).changed() {
                             self.budget.set_gpu_percent(self.gpu_limit);
-                            log::info(format!("GPU-Anteil auf {} % gestellt", self.gpu_limit));
+                            log::info(crate::tr!("GPU-Anteil auf {} % gestellt", "GPU share set to {} %", self.gpu_limit));
                         }
                     });
                     ui.weak(format!(

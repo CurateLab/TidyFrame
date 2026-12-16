@@ -39,7 +39,7 @@ fn move_verified(from: &Path, to: &Path) -> Result<()> {
     let size = fs::metadata(from)?.len();
     if fs::rename(from, to).is_ok() {
         if fs::metadata(to)?.len() != size {
-            bail!("Größe nach dem Verschieben stimmt nicht: {}", to.display());
+            bail!(crate::tr!("Größe nach dem Verschieben stimmt nicht: {}", "Size mismatch after moving: {}", to.display()));
         }
         return Ok(());
     }
@@ -47,7 +47,7 @@ fn move_verified(from: &Path, to: &Path) -> Result<()> {
     fs::copy(from, to)?;
     if blake3::hash(&fs::read(to)?) != before {
         let _ = fs::remove_file(to);
-        bail!("Hash-Prüfung fehlgeschlagen: {}", from.display());
+        bail!(crate::tr!("Hash-Prüfung fehlgeschlagen: {}", "Hash check failed: {}", from.display()));
     }
     fs::remove_file(from)?; // erst nach erfolgreicher Prüfung der Kopie
     Ok(())
@@ -68,10 +68,10 @@ pub fn run(root: &Path, lang: Lang, moves: &[PlannedMove], mut on_step: impl FnM
         let name = m.from.file_name().context("Dateiname fehlt")?;
         let to = free_name(&dir, name);
         if let Err(e) = move_verified(&m.from, &to) {
-            log::error(format!("Übersprungen: {} ({e})", m.from.display()));
+            log::error(crate::tr!("Übersprungen: {} ({})", "Skipped: {} ({})", m.from.display(), e));
             continue;
         }
-        log::info(format!("Verschoben: {} → {}", m.from.display(), to.display()));
+        log::info(crate::tr!("Verschoben: {} → {}", "Moved: {} → {}", m.from.display(), to.display()));
         let e = JournalEntry { from: m.from.clone(), to };
         writeln!(jf, "{}", serde_json::to_string(&e)?)?;
         jf.flush()?;
@@ -84,13 +84,13 @@ pub fn run(root: &Path, lang: Lang, moves: &[PlannedMove], mut on_step: impl FnM
 pub fn undo_last(root: &Path) -> Result<usize> {
     let state = root.join(STATE_DIR);
     let mut js: Vec<PathBuf> = fs::read_dir(&state)
-        .with_context(|| "kein Journal vorhanden")?
+        .with_context(|| crate::tr!("kein Journal vorhanden", "no journal found"))?
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().map(|e| e == "jsonl").unwrap_or(false))
         .collect();
     js.sort();
-    let Some(last) = js.pop() else { bail!("kein Journal vorhanden") };
+    let Some(last) = js.pop() else { bail!(crate::tr!("kein Journal vorhanden", "no journal found")) };
     let text = fs::read_to_string(&last)?;
     let entries: Vec<JournalEntry> = text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
     let mut n = 0;
@@ -100,7 +100,7 @@ pub fn undo_last(root: &Path) -> Result<usize> {
                 let _ = fs::create_dir_all(d);
             }
             if move_verified(&e.to, &e.from).is_ok() {
-                log::info(format!("Zurückgeholt: {} → {}", e.to.display(), e.from.display()));
+                log::info(crate::tr!("Zurückgeholt: {} → {}", "Restored: {} → {}", e.to.display(), e.from.display()));
                 n += 1;
             }
         }

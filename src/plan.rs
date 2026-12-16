@@ -133,8 +133,9 @@ pub fn build(items: &[Item], threshold: u32, fine: &dyn Fn(&[usize]) -> Vec<Opti
             }
         }
     }
-    log::info(format!(
+    log::info(crate::tr!(
         "Ähnlichkeit: {} Bilder verglichen · {} Paare sofort als ähnlich erkannt · {} Paare waren unklar und wurden genauer geprüft, davon {} ähnlich",
+        "Similarity: {} images compared · {} pairs recognised as similar at once · {} pairs were unclear and checked more closely, {} of them similar",
         cand.len(),
         sure_n.len(),
         refined,

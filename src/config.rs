@@ -1,4 +1,24 @@
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU8, Ordering};
+
+static LANG: AtomicU8 = AtomicU8::new(0);
+
+/// Sprache für Protokoll und Konsole (die Oberfläche setzt sie beim Umschalten).
+pub fn set_lang(l: Lang) {
+    LANG.store(if l == Lang::En { 1 } else { 0 }, Ordering::Relaxed);
+}
+
+pub fn lang() -> Lang {
+    if LANG.load(Ordering::Relaxed) == 1 { Lang::En } else { Lang::De }
+}
+
+/// `tr!("deutsch {}", "english {}", arg)` wählt je nach eingestellter Sprache.
+#[macro_export]
+macro_rules! tr {
+    ($de:literal, $en:literal $(, $a:expr)* $(,)?) => {
+        if $crate::config::lang() == $crate::config::Lang::En { format!($en $(, $a)*) } else { format!($de $(, $a)*) }
+    };
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Lang {

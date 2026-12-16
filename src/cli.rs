@@ -46,7 +46,7 @@ pub fn bar(pct: f32, width: usize) -> String {
 fn gauge_line(label: &str, total: Option<f32>, own: Option<f32>) -> String {
     match total {
         Some(t) => format!("{label:<5} {} {:>3.0} %{}", bar(t, 30), t, own.map(|o| format!("   TidyFrame {o:.0} %")).unwrap_or_default()),
-        None => format!("{label:<5} \x1b[90m{} nicht auslesbar\x1b[0m", "░".repeat(30)),
+        None => format!("{label:<5} \x1b[90m{} {}\x1b[0m", "░".repeat(30), tr("nicht auslesbar", "not available")),
     }
 }
 
@@ -55,17 +55,21 @@ fn tail(s: &str, n: usize) -> String {
     if c.len() <= n { s.to_string() } else { format!("…{}", c[c.len() - n + 1..].iter().collect::<String>()) }
 }
 
+fn tr(de: &'static str, en: &'static str) -> &'static str {
+    if crate::config::lang() == crate::config::Lang::En { en } else { de }
+}
+
 fn step_name(s: Step) -> &'static str {
     match s {
-        Step::Idle => "Start",
-        Step::Scan => "Suchen",
-        Step::Quick => "Stufe 1: Schnellprüfung",
-        Step::Exact => "Stufe 2: Inhalt vergleichen",
-        Step::Decode => "Stufe 3: Bilder grob prüfen",
-        Step::Refine => "Stufe 4: unklare Fälle fein prüfen",
-        Step::Plan => "Planen",
-        Step::Move => "Verschieben",
-        Step::Done => "Fertig",
+        Step::Idle => tr("Start", "Start"),
+        Step::Scan => tr("Suchen", "Scanning"),
+        Step::Quick => tr("Stufe 1: Schnellprüfung", "Stage 1: quick check"),
+        Step::Exact => tr("Stufe 2: Inhalt vergleichen", "Stage 2: compare content"),
+        Step::Decode => tr("Stufe 3: Bilder grob prüfen", "Stage 3: coarse image check"),
+        Step::Refine => tr("Stufe 4: unklare Fälle fein prüfen", "Stage 4: fine check of unclear cases"),
+        Step::Plan => tr("Planen", "Planning"),
+        Step::Move => tr("Verschieben", "Moving"),
+        Step::Done => tr("Fertig", "Done"),
     }
 }
 
@@ -80,13 +84,13 @@ fn draw(first: bool, p: &Progress, budget: &Budget, s: &Stats) {
     let pct = if finished { 100.0 } else { p.percent() };
     let eta = p.eta_secs().map(|x| format!("{}:{:02}", x / 60, x % 60)).unwrap_or_else(|| "–".into());
     let lines = [
-        if finished { format!("\x1b[1mTidyFrame\x1b[0m  Fertig") } else { format!("\x1b[1mTidyFrame\x1b[0m  {}   {done}/{total}   {:.1} Bilder/s   Restzeit {eta}", step_name(p.step()), p.rate()) },
-        format!("Fortschritt {} {:>3.0} %", bar(pct, 30), pct),
+        if finished { format!("\x1b[1mTidyFrame\x1b[0m  {}", tr("Fertig", "Done")) } else { format!("\x1b[1mTidyFrame\x1b[0m  {}   {done}/{total}   {:.1} {}   {} {eta}", step_name(p.step()), p.rate(), tr("Bilder/s", "images/s"), tr("Restzeit", "ETA")) },
+        format!("{} {} {:>3.0} %", tr("Fortschritt", "Progress"), bar(pct, 30), pct),
         gauge_line("CPU", Some(s.cpu_total), Some(s.cpu_self)),
         gauge_line("RAM", Some(s.ram_total), Some(s.ram_self)),
         gauge_line("GPU", s.gpu, None),
-        gauge_line("Disk", s.disk, None),
-        format!("\x1b[90mKerne {}/{} ({} %) · RAM-Limit {} % · {}\x1b[0m", budget.threads(), budget.cores(), budget.percent(), budget.ram_percent(), tail(&p.current.lock().unwrap(), 70)),
+        gauge_line(tr("Disk", "Disk"), s.disk, None),
+        format!("\x1b[90m{} {}/{} ({} %) · {} {} % · {}\x1b[0m", tr("Kerne", "Cores"), budget.threads(), budget.cores(), budget.percent(), tr("RAM-Limit", "RAM limit"), budget.ram_percent(), tail(&p.current.lock().unwrap(), 70)),
     ];
     for l in lines {
         let _ = writeln!(e, "\x1b[2K{l}");

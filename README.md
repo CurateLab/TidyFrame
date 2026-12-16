@@ -39,6 +39,16 @@ In der Konsole zeigt TidyFrame ein Live-Dashboard (farbige Balken für CPU, RAM,
 
 Ordner kann auch per Drag-and-Drop auf das Fenster gezogen werden.
 
+## English
+
+TidyFrame is an offline photo sorter written in Rust. It finds exact duplicates by content (never by name), similar images and broken files, and sorts them into subfolders (`_duplicates_2_delete`, `similar_to_review`, `errors`). Nothing is ever deleted, only moved; every run has a dry run, a journal and an undo. The GUI and the console show live gauges for CPU, RAM, GPU and disk, a slider sets how much of the PC TidyFrame may use, and a log viewer explains every decision. Analysis works in stages: cheap checks first, exact checks only for unclear cases. Use `--lang en` (or the language switch in the GUI) for English folder names and messages.
+
+```powershell
+tidyframe.exe D:\Photos --lang en            # dry run
+tidyframe.exe D:\Photos --lang en --apply    # really move
+tidyframe.exe D:\Photos --undo               # undo the last run
+```
+
 ## Bauen
 
 Rust-Toolchain und ein C-Linker nötig (MSVC Build Tools oder LLVM-MinGW mit Toolchain `stable-x86_64-pc-windows-gnullvm`).

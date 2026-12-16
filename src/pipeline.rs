@@ -118,14 +118,16 @@ fn par<T: Sync, R: Send>(
 
 pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Report> {
     if !cfg.root.is_dir() {
-        bail!("Ordner nicht gefunden: {}", cfg.root.display());
+        bail!(crate::tr!("Ordner nicht gefunden: {}", "Folder not found: {}", cfg.root.display()));
     }
     progress.cancel.store(false, Ordering::SeqCst);
+    crate::config::set_lang(cfg.lang);
     log::set_file(&cfg.root.join(crate::config::STATE_DIR).join("log.txt"));
-    log::info(format!(
+    log::info(crate::tr!(
         "Start: {} | {} | Ähnlichkeit ≤ {} | Rechenkerne {}/{} ({} %) | RAM-Limit {} % ({} MB) | GPU-Anteil {} %",
+        "Start: {} | {} | similarity ≤ {} | cores {}/{} ({} %) | RAM limit {} % ({} MB) | GPU share {} %",
         cfg.root.display(),
-        if cfg.dry_run { "Trockenlauf" } else { "echtes Verschieben" },
+        if cfg.dry_run { crate::tr!("Trockenlauf", "dry run") } else { crate::tr!("echtes Verschieben", "real move") },
         cfg.similar_threshold,
         budget.threads(),
         budget.cores(),
@@ -139,7 +141,7 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
     let cache = Cache::load(&cfg.root);
     let mut an: Vec<Analysis> = files.iter().map(|f| cache.get(f).cloned().unwrap_or_else(|| Analysis::new(f))).collect();
     let cached = files.iter().filter(|f| cache.get(f).is_some()).count();
-    log::info(format!("Gefunden: {} Bilder, davon {} schon im Cache (Stufen davon werden übersprungen)", files.len(), cached));
+    log::info(crate::tr!("Gefunden: {} Bilder, davon {} schon im Cache (Stufen davon werden übersprungen)", "Found: {} images, {} already in the cache (their stages are skipped)", files.len(), cached));
     let pool = rayon::ThreadPoolBuilder::new().num_threads(budget.cores()).build()?;
 
     let save = |files: &[FileEntry], an: &[Analysis]| {
@@ -151,8 +153,8 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
     };
     let cancelled = |files: &[FileEntry], an: &[Analysis]| -> Result<Report> {
         save(files, an);
-        log::warn("Abgebrochen; bisherige Ergebnisse im Cache gesichert, ein neuer Start setzt fort");
-        bail!("abgebrochen")
+        log::warn(crate::tr!("Abgebrochen; bisherige Ergebnisse im Cache gesichert, ein neuer Start setzt fort", "Cancelled; results so far are saved in the cache, a new start resumes"));
+        bail!(crate::tr!("abgebrochen", "cancelled"))
     };
 
     // Stufe 1: Größe + Teil-Hash (liest nur Anfang und Ende jeder Datei)
@@ -166,7 +168,7 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
             Some(h) => an[i].partial = Some(h),
             None => {
                 an[i].broken = true;
-                log::warn(format!("Nicht lesbar: {}", files[i].path.display()));
+                log::warn(crate::tr!("Nicht lesbar: {}", "Unreadable: {}", files[i].path.display()));
             }
         }
     }
@@ -177,8 +179,9 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
         }
     }
     let cand: Vec<usize> = groups.values().filter(|g| g.len() > 1).flatten().copied().filter(|&i| an[i].blake3.is_none()).collect();
-    log::info(format!(
+    log::info(crate::tr!(
         "Schnellprüfung: {} Bilder sind einzigartig (Größe, Anfang und Ende passen zu keinem anderen) und müssen nicht verglichen werden; {} Bilder könnten Kopien sein und werden genau verglichen",
+        "Quick check: {} images are unique (size, start and end match no other) and need no comparison; {} images may be copies and are compared in full",
         files.len() - groups.values().filter(|g| g.len() > 1).map(|g| g.len()).sum::<usize>(),
         cand.len()
     ));
@@ -216,8 +219,9 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
         }
         dup_groups.push((rep, g.clone()));
     }
-    log::info(format!(
+    log::info(crate::tr!(
         "Genauer Vergleich: {} Gruppen identischer Dateien gefunden; {} Kopien davon müssen nicht mehr als Bild geöffnet werden",
+        "Full comparison: {} groups of identical files found; {} copies of them need not be opened as images",
         dup_groups.len(),
         skip.iter().filter(|s| **s).count()
     ));
@@ -232,7 +236,7 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
         let _m = budget.acquire_mem(files[i].size);
         let t = std::time::Instant::now();
         let r = hashing::decode_coarse(&files[i].path);
-        log::debug(format!("Dekodiert: {} ({} KB, {} ms)", files[i].path.display(), files[i].size / 1024, t.elapsed().as_millis()));
+        log::debug(crate::tr!("Dekodiert: {} ({} KB, {} ms)", "Decoded: {} ({} KB, {} ms)", files[i].path.display(), files[i].size / 1024, t.elapsed().as_millis()));
         r
     }) else {
         return cancelled(&files, &an);
@@ -242,7 +246,7 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
             Decoded::Ok(h) => an[i].dhash = h,
             Decoded::Broken => {
                 an[i].broken = true;
-                log::warn(format!("Defekt oder unlesbar: {}", files[i].path.display()));
+                log::warn(crate::tr!("Defekt oder unlesbar: {}", "Broken or unreadable: {}", files[i].path.display()));
             }
         }
     }
@@ -290,11 +294,11 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
     const SHOWN: usize = 25;
     for (n, m) in moves.iter().enumerate() {
         let why = match (m.bucket, &m.keep) {
-            (Bucket::Duplicates, Some(k)) => format!("identischer Inhalt wie {}", k.display()),
-            (Bucket::Similar, Some(k)) => format!("ähnlich zu {}", k.display()),
-            _ => "Datei defekt".to_string(),
+            (Bucket::Duplicates, Some(k)) => crate::tr!("identischer Inhalt wie {}", "identical content to {}", k.display()),
+            (Bucket::Similar, Some(k)) => crate::tr!("ähnlich zu {}", "similar to {}", k.display()),
+            _ => crate::tr!("Datei defekt", "file is broken"),
         };
-        let line = format!("Plan: {} → {} ({why})", m.from.display(), m.bucket.dir(cfg.lang));
+        let line = format!("{} {} → {} ({why})", crate::tr!("Plan:", "Plan:"), m.from.display(), m.bucket.dir(cfg.lang));
         if n < SHOWN {
             log::info(line);
         } else {
@@ -302,9 +306,9 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
         }
     }
     if moves.len() > SHOWN {
-        log::info(format!("… und {} weitere Verschiebungen (alle sichtbar im Protokoll-Filter „Alles“ bzw. mit --verbose)", moves.len() - SHOWN));
+        log::info(crate::tr!("… und {} weitere Verschiebungen (alle sichtbar im Protokoll-Filter „Alles“ bzw. mit --verbose)", "… and {} more moves (all visible with the log filter \"All\" or with --verbose)", moves.len() - SHOWN));
     }
-    log::info(format!("Plan fertig: {} Verschiebungen bei {} Bildern", moves.len(), files.len()));
+    log::info(crate::tr!("Plan fertig: {} Verschiebungen bei {} Bildern", "Plan ready: {} moves among {} images", moves.len(), files.len()));
 
     let mut report = Report { scanned: files.len(), moves, applied: 0, dry_run: cfg.dry_run };
     if !cfg.dry_run {
@@ -314,9 +318,9 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
             *progress.current.lock().unwrap() = p.display().to_string();
         })?;
         report.applied = applied.len();
-        log::info(format!("Verschoben: {} Dateien (Journal in .tidyframe)", applied.len()));
+        log::info(crate::tr!("Verschoben: {} Dateien (Journal in .tidyframe)", "Moved: {} files (journal in .tidyframe)", applied.len()));
     } else {
-        log::info("Trockenlauf: nichts verschoben");
+        log::info(crate::tr!("Trockenlauf: nichts verschoben", "Dry run: nothing moved"));
     }
     progress.begin(Step::Done, 0);
     Ok(report)
