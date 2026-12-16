@@ -1,4 +1,4 @@
-use crate::config::{Bucket, Config, Lang, ALL_BUCKETS};
+use crate::config::{Bucket, Config, Lang};
 use crate::execute;
 use crate::log::{self, Level};
 use crate::pipeline::{self, Progress, Report, Step};
@@ -32,6 +32,9 @@ pub struct App {
     monitor: Monitor,
     stats: Stats,
     last_sample: Instant,
+    hist: [std::collections::VecDeque<f32>; 4],
+    report_at: Option<Instant>,
+    thumbs: std::collections::HashMap<PathBuf, Option<egui::TextureHandle>>,
 }
 
 impl App {
@@ -57,6 +60,9 @@ impl App {
             monitor: Monitor::new(),
             stats: Stats::default(),
             last_sample: Instant::now() - Duration::from_secs(5),
+            hist: Default::default(),
+            report_at: None,
+            thumbs: Default::default(),
         }
     }
 
@@ -80,6 +86,7 @@ impl App {
     fn gauge(ui: &mut egui::Ui, label: &str, total: Option<f32>, own: Option<f32>, na: &str) {
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(108.0, 122.0), egui::Sense::hover());
         let painter = ui.painter_at(rect);
+        let total = total.map(|t| ui.ctx().animate_value_with_time(egui::Id::new(("gauge", label)), t, 0.4));
         let c = Pos2::new(rect.center().x, rect.top() + 56.0);
         let r = 46.0;
         let arc = |radius: f32, frac: f32| -> Vec<Pos2> {
@@ -161,6 +168,84 @@ fn tr(l: Lang, de: &'static str, en: &'static str) -> &'static str {
     if l == Lang::De { de } else { en }
 }
 
+/// Verlaufslinie der letzten Sekunden unter einem Messer.
+fn sparkline(ui: &mut egui::Ui, hist: &std::collections::VecDeque<f32>, width: f32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 30.0), egui::Sense::hover());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 6.0, Color32::from_rgb(24, 26, 31));
+    if hist.len() < 2 {
+        return;
+    }
+    let last = *hist.back().unwrap();
+    let col = load_color(last);
+    let n = hist.len();
+    let pts: Vec<Pos2> = hist
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            Pos2::new(
+                rect.right() - rect.width() * (n - 1 - i) as f32 / 89.0,
+                rect.bottom() - 3.0 - (rect.height() - 6.0) * (v / 100.0).clamp(0.0, 1.0),
+            )
+        })
+        .collect();
+    let mut fill = pts.clone();
+    fill.push(Pos2::new(pts.last().unwrap().x, rect.bottom()));
+    fill.push(Pos2::new(pts[0].x, rect.bottom()));
+    p.add(Shape::convex_polygon(fill, col.gamma_multiply(0.12), Stroke::NONE));
+    p.add(Shape::line(pts, Stroke::new(1.6_f32, col)));
+}
+
+/// Stufen-Band: erledigt (Haken), aktuell (pulsiert), offen.
+fn stepper(ui: &mut egui::Ui, step: Step, l: Lang) {
+    let ord = |s: Step| s as usize;
+    let chips = [
+        (Step::Quick, tr(l, "Schnell", "Quick")),
+        (Step::Exact, tr(l, "Inhalt", "Content")),
+        (Step::Decode, tr(l, "Bild", "Image")),
+        (Step::Refine, tr(l, "Fein", "Fine")),
+        (Step::Plan, tr(l, "Plan", "Plan")),
+        (Step::Move, tr(l, "Verschieben", "Move")),
+    ];
+    let t = ui.input(|i| i.time) as f32;
+    ui.horizontal_wrapped(|ui| {
+        for (i, (s, name)) in chips.iter().enumerate() {
+            // Fein läuft innerhalb des Plans, beides gilt als „aktuell“, bis es weitergeht.
+            let done = step == Step::Done || ord(step) > ord(*s) && !(step == Step::Refine && *s == Step::Plan);
+            let active = step == *s || (step == Step::Refine && *s == Step::Refine);
+            let (fill, text) = if done {
+                (Color32::from_rgb(28, 80, 62), Color32::from_rgb(120, 230, 180))
+            } else if active {
+                let k = 0.55 + 0.45 * (t * 4.0).sin().abs();
+                (theme::ACCENT.gamma_multiply(k * 0.5), Color32::WHITE)
+            } else {
+                (Color32::from_rgb(38, 41, 48), theme::MUTED)
+            };
+            let mark = if done { "✓".to_string() } else { (i + 1).to_string() };
+            let label = format!("{mark} {name}");
+            egui::Frame::new().fill(fill).corner_radius(egui::CornerRadius::same(10)).inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| {
+                ui.label(egui::RichText::new(label).color(text).small().strong());
+            });
+        }
+    });
+    ui.ctx().request_repaint_after(Duration::from_millis(60));
+}
+
+/// Kachel mit großer Zahl.
+fn stat_tile(ui: &mut egui::Ui, width: f32, value: f32, color: Color32, title: &str, hint: &str) {
+    egui::Frame::new()
+        .fill(color.gamma_multiply(0.10))
+        .stroke(Stroke::new(1.0_f32, color.gamma_multiply(0.45)))
+        .corner_radius(egui::CornerRadius::same(10))
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            ui.set_width(width - 22.0);
+            ui.label(egui::RichText::new(format!("{:.0}", value)).monospace().size(30.0).strong().color(color));
+            ui.label(egui::RichText::new(title).strong());
+            ui.label(egui::RichText::new(hint).small().color(theme::MUTED));
+        });
+}
+
 fn load_color(pct: f32) -> Color32 {
     let f = (pct / 100.0).clamp(0.0, 1.0);
     let (g, y, r) = ((60.0, 190.0, 90.0), (235.0, 195.0, 40.0), (225.0, 60.0, 50.0));
@@ -175,6 +260,13 @@ impl eframe::App for App {
         crate::config::set_lang(self.lang);
         if self.last_sample.elapsed() > Duration::from_millis(1000) {
             self.stats = self.monitor.sample();
+            let s = self.stats;
+            for (h, v) in self.hist.iter_mut().zip([Some(s.cpu_total), Some(s.ram_total), s.gpu, s.disk]) {
+                if h.len() >= 90 {
+                    h.pop_front();
+                }
+                h.push_back(v.unwrap_or(0.0));
+            }
             self.last_sample = Instant::now();
         }
         ctx.request_repaint_after(Duration::from_millis(500));
@@ -188,7 +280,10 @@ impl eframe::App for App {
         if let Some(r) = self.result.lock().unwrap().take() {
             self.running = false;
             match r {
-                Ok(rep) => self.report = Some(rep),
+                Ok(rep) => {
+                    self.report = Some(rep);
+                    self.report_at = Some(Instant::now());
+                }
                 Err(e) => self.message = e,
             }
         }
@@ -330,12 +425,25 @@ impl App {
         theme::card(ui, tr(l, "Leistung des PCs (blau innen: TidyFrame)", "PC performance (blue inner arc: TidyFrame)"), |ui| {
             let s = self.stats;
             let na = tr(l, "nicht auslesbar", "not available");
-            ui.horizontal_wrapped(|ui| {
-                Self::gauge(ui, "CPU", Some(s.cpu_total), Some(s.cpu_self), na);
-                Self::gauge(ui, "RAM", Some(s.ram_total), Some(s.ram_self), na);
-                Self::gauge(ui, "GPU", s.gpu, None, na);
-                Self::gauge(ui, tr(l, "Datenträger", "Disk"), s.disk, None, na);
-            });
+            {
+                let disk = tr(l, "Datenträger", "Disk");
+                let items: [(&str, Option<f32>, Option<f32>); 4] =
+                    [("CPU", Some(s.cpu_total), Some(s.cpu_self)), ("RAM", Some(s.ram_total), Some(s.ram_self)), ("GPU", s.gpu, None), (disk, s.disk, None)];
+                let per_row = ((ui.available_width() / 118.0) as usize).clamp(1, 4);
+                let items: Vec<_> = items.into_iter().enumerate().collect();
+                ui.vertical(|ui| {
+                    for chunk in items.chunks(per_row) {
+                        ui.horizontal_top(|ui| {
+                            for (i, (label, total, own)) in chunk {
+                                ui.vertical(|ui| {
+                                    Self::gauge(ui, label, *total, *own, na);
+                                    sparkline(ui, &self.hist[*i], 108.0);
+                                });
+                            }
+                        });
+                    }
+                });
+            }
             ui.add_space(6.0);
             ui.label(egui::RichText::new(tr(l, "TidyFrame darf verwenden", "TidyFrame may use").to_uppercase()).small().color(theme::MUTED).strong());
             ui.horizontal_wrapped(|ui| {
@@ -363,10 +471,88 @@ impl App {
         });
     }
 
+    fn thumb(&mut self, ctx: &egui::Context, path: &PathBuf, budget: &mut usize) -> Option<egui::TextureHandle> {
+        if !self.thumbs.contains_key(path) {
+            if *budget == 0 {
+                ctx.request_repaint();
+                return None;
+            }
+            *budget -= 1;
+            let tex = image::open(path).ok().map(|img| {
+                let t = img.thumbnail(240, 240).to_rgba8();
+                let size = [t.width() as usize, t.height() as usize];
+                ctx.load_texture(path.to_string_lossy(), egui::ColorImage::from_rgba_unmultiplied(size, t.as_raw()), Default::default())
+            });
+            self.thumbs.insert(path.clone(), tex);
+        }
+        self.thumbs.get(path).cloned().flatten()
+    }
+
+    /// Bildvorschau: Original und Kopie bzw. ähnliches Bild nebeneinander.
+    fn gallery(&mut self, ui: &mut egui::Ui) {
+        let l = self.lang;
+        let Some(rep) = &self.report else { return };
+        let mut pairs: Vec<(PathBuf, PathBuf, Bucket)> = rep.moves.iter().filter_map(|m| m.keep.clone().map(|k| (k, m.from.clone(), m.bucket))).collect();
+        pairs.sort_by_key(|p| if p.2 == Bucket::Similar { 0 } else { 1 });
+        pairs.truncate(12);
+        if pairs.is_empty() {
+            return;
+        }
+        ui.add_space(10.0);
+        let ctx = ui.ctx().clone();
+        let mut budget = 2usize;
+        theme::card(ui, tr(l, "Vorschau: Original ↔ Fund", "Preview: original ↔ finding"), |ui| {
+            let per_row = ((ui.available_width() / 270.0) as usize).max(1);
+            for chunk in pairs.chunks(per_row) {
+              ui.horizontal_top(|ui| {
+                for (orig, found, bucket) in chunk {
+                    let accent = if *bucket == Bucket::Similar { theme::BLUE } else { Color32::from_rgb(240, 170, 60) };
+                    egui::Frame::new()
+                        .fill(Color32::from_rgb(24, 26, 31))
+                        .stroke(Stroke::new(1.0_f32, accent.gamma_multiply(0.5)))
+                        .corner_radius(egui::CornerRadius::same(10))
+                        .inner_margin(egui::Margin::same(8))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                for (path, cap, col) in [
+                                    (orig, tr(l, "Original", "Original"), Color32::from_rgb(70, 200, 120)),
+                                    (found, if *bucket == Bucket::Similar { tr(l, "Ähnlich", "Similar") } else { tr(l, "Kopie", "Copy") }, accent),
+                                ] {
+                                    ui.vertical(|ui| {
+                                        let tex = self.thumb(&ctx, path, &mut budget);
+                                        let box_size = Vec2::new(110.0, 110.0);
+                                        match tex {
+                                            Some(t) => {
+                                                let sz = t.size_vec2();
+                                                let k = (box_size.x / sz.x).min(box_size.y / sz.y);
+                                                ui.add(egui::Image::new(egui::load::SizedTexture::new(t.id(), sz * k)).corner_radius(6.0));
+                                            }
+                                            None => {
+                                                let (r, _) = ui.allocate_exact_size(box_size, egui::Sense::hover());
+                                                ui.painter().rect_filled(r, 6.0, Color32::from_rgb(36, 39, 46));
+                                                ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "…", egui::FontId::proportional(18.0), theme::MUTED);
+                                            }
+                                        }
+                                        ui.label(egui::RichText::new(cap).small().strong().color(col));
+                                        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                                        let short: String = if name.chars().count() > 16 { format!("{}…", name.chars().take(15).collect::<String>()) } else { name };
+                                        ui.label(egui::RichText::new(short).small().color(theme::MUTED));
+                                    });
+                                }
+                            });
+                        });
+                }
+              });
+            }
+        });
+    }
+
     fn results(&mut self, ui: &mut egui::Ui) {
         let l = self.lang;
         if self.running {
             theme::card(ui, tr(l, "Fortschritt", "Progress"), |ui| {
+                stepper(ui, self.progress.step(), l);
+                ui.add_space(6.0);
                 let p = &self.progress;
                 let done = p.done.load(std::sync::atomic::Ordering::SeqCst);
                 let total = p.total.load(std::sync::atomic::Ordering::SeqCst);
@@ -403,19 +589,26 @@ impl App {
                     if rep.dry_run { tr(l, "würden verschoben", "would be moved") } else { tr(l, "wurden verschoben", "were moved") }
                 ));
                 ui.add_space(4.0);
-                let explain = |b: Bucket| match (b, l) {
-                    (Bucket::Duplicates, Lang::De) => "exakt gleiche Datei wie ein Original, sicher löschbar",
-                    (Bucket::Duplicates, Lang::En) => "exact same file as an original, safe to delete",
-                    (Bucket::Similar, Lang::De) => "sieht fast gleich aus wie ein Original, bitte selbst ansehen",
-                    (Bucket::Similar, Lang::En) => "looks almost like an original, please review yourself",
-                    (Bucket::Errors, Lang::De) => "Datei ist kaputt oder nicht lesbar",
-                    (Bucket::Errors, Lang::En) => "file is broken or unreadable",
-                };
-                for b in ALL_BUCKETS {
-                    let n = rep.count(b);
-                    if n > 0 {
-                        ui.label(format!("• {} × {} „{}“: {}", n, tr(l, "Ordner", "folder"), b.dir(l), explain(b)));
-                    }
+                let k = self.report_at.map(|t| (t.elapsed().as_secs_f32() / 0.9).clamp(0.0, 1.0)).unwrap_or(1.0);
+                let e = 1.0 - (1.0 - k).powi(3);
+                if k < 1.0 {
+                    ui.ctx().request_repaint();
+                }
+                let avail = ui.available_width();
+                let per_row = ((avail / 190.0) as usize).clamp(1, 4);
+                let w = (avail - 10.0 * (per_row as f32 - 1.0) - 1.0) / per_row as f32;
+                let tiles = [
+                    (rep.count(Bucket::Duplicates) as f32, Color32::from_rgb(240, 170, 60), tr(l, "Exakte Kopien", "Exact copies"), tr(l, "sicher löschbar", "safe to delete")),
+                    (rep.count(Bucket::Similar) as f32, theme::BLUE, tr(l, "Ähnlich", "Similar"), tr(l, "bitte selbst ansehen", "please review")),
+                    (rep.count(Bucket::Errors) as f32, Color32::from_rgb(235, 90, 90), tr(l, "Defekt", "Broken"), tr(l, "nicht lesbar", "unreadable")),
+                    (stay as f32, Color32::from_rgb(70, 200, 120), tr(l, "Bleiben liegen", "Stay put"), tr(l, "unverändert", "untouched")),
+                ];
+                for row in tiles.chunks(per_row) {
+                    ui.horizontal(|ui| {
+                        for (v, c, t, h) in row {
+                            stat_tile(ui, w, v * e, *c, t, h);
+                        }
+                    });
                 }
                 if rep.moves.is_empty() {
                     ui.label(tr(l, "Nichts zu tun: keine Duplikate, keine ähnlichen, keine defekten Bilder.", "Nothing to do: no duplicates, similar or broken images."));
@@ -432,6 +625,7 @@ impl App {
                     }
                 });
             });
+            self.gallery(ui);
         } else if !self.running {
             theme::card(ui, tr(l, "Ergebnis", "Result"), |ui| {
                 ui.label(egui::RichText::new(tr(l, "Wähle einen Ordner und erstelle einen Plan. Erst im Trockenlauf wird nichts verändert.", "Choose a folder and create a plan. A dry run changes nothing.")).color(theme::MUTED));
