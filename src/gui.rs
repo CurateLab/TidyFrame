@@ -71,7 +71,7 @@ impl App {
         ui.add(
             egui::ProgressBar::new((total / 100.0).clamp(0.0, 1.0))
                 .text(format!("PC {:.0} %  ·  TidyFrame {:.0} %", total, own))
-                .desired_width(ui.available_width().min(420.0)),
+                .desired_width(ui.available_width()),
         );
     }
 }
@@ -95,7 +95,7 @@ impl eframe::App for App {
         }
 
         egui::CentralPanel::default().show(ctx, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.heading("TidyFrame");
                     ui.separator();
@@ -103,7 +103,23 @@ impl eframe::App for App {
                     ui.selectable_value(&mut self.lang, Lang::En, "English");
                 });
                 ui.separator();
+                if ui.available_width() >= 820.0 {
+                    // Breit: Einstellungen links, Fortschritt und Ergebnis rechts.
+                    ui.columns(2, |cols| {
+                        self.controls(&mut cols[0]);
+                        self.results(&mut cols[1]);
+                    });
+                } else {
+                    self.controls(ui);
+                    self.results(ui);
+                }
+            });
+        });
+    }
+}
 
+impl App {
+    fn controls(&mut self, ui: &mut egui::Ui) {
                 // Ordner
                 ui.horizontal_wrapped(|ui| {
                     if ui.add_enabled(!self.running, egui::Button::new(self.tr("Ordner wählen …", "Choose folder …"))).clicked() {
@@ -141,7 +157,7 @@ impl eframe::App for App {
                     }
                     ui.add_space(4.0);
                     ui.label(self.tr("TidyFrame darf verwenden:", "TidyFrame may use:"));
-                    if ui.add(egui::Slider::new(&mut self.limit, 1..=100).suffix(" %")).changed() {
+                    if ui.add(egui::Slider::new(&mut self.limit, 1..=100).suffix(" %").trailing_fill(true)).changed() {
                         self.budget.set_percent(self.limit);
                     }
                     ui.weak(format!(
@@ -173,6 +189,9 @@ impl eframe::App for App {
                     }
                 });
 
+    }
+
+    fn results(&mut self, ui: &mut egui::Ui) {
                 if self.running {
                     let p = &self.progress;
                     let name = match p.step() {
@@ -218,15 +237,13 @@ impl eframe::App for App {
                         }
                     });
                 }
-            });
-        });
     }
 }
 
 pub fn run(folder: Option<PathBuf>) -> eframe::Result<()> {
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([760.0, 720.0])
+            .with_inner_size([1000.0, 640.0])
             .with_min_inner_size([360.0, 480.0])
             .with_drag_and_drop(true),
         ..Default::default()

@@ -4,7 +4,11 @@ Offline-Foto-Sortierer in Rust. Findet Duplikate nach **Inhalt** (nie nach Namen
 
 ![TidyFrame: Oberfläche mit Leistungsanzeige und Regler](docs/images/gui.png)
 
-*Oberfläche mit Demo-Daten: PC-Auslastung in Prozent und Regler, wie viel TidyFrame davon nutzen darf.*
+*Oberfläche mit Demo-Daten: PC-Auslastung in Prozent und Regler, wie viel TidyFrame davon nutzen darf. Breites Fenster: zwei Spalten.*
+
+![Schmales Fenster: einspaltig](docs/images/gui-schmal.png)
+
+*Schmales Fenster: einspaltig, Balken und Regler nutzen die volle Breite.*
 
 ## Funktionen (v0.1)
 
