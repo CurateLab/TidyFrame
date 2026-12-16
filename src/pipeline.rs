@@ -1,6 +1,7 @@
 use crate::config::{Bucket, Config};
 use crate::execute;
 use crate::hashing::{analyze, Analysis, Cache};
+use crate::log;
 use crate::plan::{self, Item, PlannedMove};
 use crate::resources::Budget;
 use crate::scan::{self, FileEntry};
@@ -87,9 +88,24 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
         bail!("Ordner nicht gefunden: {}", cfg.root.display());
     }
     progress.cancel.store(false, Ordering::SeqCst);
+    log::set_file(&cfg.root.join(crate::config::STATE_DIR).join("log.txt"));
+    log::info(format!(
+        "Start: {} | {} | Ähnlichkeit ≤ {} | Rechenkerne {}/{} ({} %) | RAM-Limit {} % ({} MB) | GPU-Anteil {} %",
+        cfg.root.display(),
+        if cfg.dry_run { "Trockenlauf" } else { "echtes Verschieben" },
+        cfg.similar_threshold,
+        budget.threads(),
+        budget.cores(),
+        budget.percent(),
+        budget.ram_percent(),
+        budget.ram_cap_bytes() / 1_048_576,
+        budget.gpu_percent()
+    ));
     progress.begin(Step::Scan, 0);
     let files = scan::scan(&cfg.root);
     let cache = Cache::load(&cfg.root);
+    let cached = files.iter().filter(|f| cache.get(f).is_some()).count();
+    log::info(format!("Gefunden: {} Bilder, davon {} unverändert im Cache (werden nicht erneut gelesen)", files.len(), cached));
 
     progress.begin(Step::Analyze, files.len());
     let pool = rayon::ThreadPoolBuilder::new().num_threads(budget.cores()).build()?;
@@ -101,7 +117,29 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
                     return None;
                 }
                 let _permit = budget.acquire();
-                let a = cache.get(f).cloned().unwrap_or_else(|| analyze(f));
+                let a = match cache.get(f) {
+                    Some(a) => {
+                        log::debug(format!("Cache: {}", f.path.display()));
+                        a.clone()
+                    }
+                    None => {
+                        let _mem = budget.acquire_mem(f.size);
+                        let t = std::time::Instant::now();
+                        let a = analyze(f);
+                        log::debug(format!(
+                            "Analysiert: {} ({} KB, {} ms, blake3 {}…, dHash {})",
+                            f.path.display(),
+                            f.size / 1024,
+                            t.elapsed().as_millis(),
+                            a.blake3.chars().take(8).collect::<String>(),
+                            a.dhash.map(|h| format!("{h:016x}")).unwrap_or_else(|| "–".into())
+                        ));
+                        if a.broken {
+                            log::warn(format!("Defekt oder unlesbar: {}", f.path.display()));
+                        }
+                        a
+                    }
+                };
                 *progress.current.lock().unwrap() = f.path.display().to_string();
                 progress.done.fetch_add(1, Ordering::SeqCst);
                 Some((f.clone(), a))
@@ -115,6 +153,7 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
             c.0.insert(f.path.to_string_lossy().to_string(), a.clone());
         }
         c.save(&cfg.root);
+        log::warn("Abgebrochen; bisherige Ergebnisse im Cache gesichert, ein neuer Start setzt fort");
         bail!("abgebrochen");
     }
     let results: Vec<(FileEntry, Analysis)> = results.into_iter().flatten().collect();
@@ -127,6 +166,15 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
     progress.begin(Step::Plan, 0);
     let items: Vec<Item> = results.iter().map(|(f, a)| Item { file: f, analysis: a }).collect();
     let moves = plan::build(&items, cfg.similar_threshold);
+    for m in &moves {
+        let why = match (m.bucket, &m.keep) {
+            (Bucket::Duplicates, Some(k)) => format!("identischer Inhalt wie {}", k.display()),
+            (Bucket::Similar, Some(k)) => format!("ähnlich zu {}", k.display()),
+            _ => "Datei defekt".to_string(),
+        };
+        log::info(format!("Plan: {} → {} ({why})", m.from.display(), m.bucket.dir(cfg.lang)));
+    }
+    log::info(format!("Plan fertig: {} Verschiebungen bei {} Bildern", moves.len(), files.len()));
 
     let mut report = Report { scanned: files.len(), moves, applied: 0, dry_run: cfg.dry_run };
     if !cfg.dry_run {
@@ -136,6 +184,9 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
             *progress.current.lock().unwrap() = p.display().to_string();
         })?;
         report.applied = applied.len();
+        log::info(format!("Verschoben: {} Dateien (Journal in .tidyframe)", applied.len()));
+    } else {
+        log::info("Trockenlauf: nichts verschoben");
     }
     progress.begin(Step::Done, 0);
     Ok(report)

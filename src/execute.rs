@@ -1,4 +1,5 @@
 use crate::config::{Lang, STATE_DIR};
+use crate::log;
 use crate::plan::PlannedMove;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -67,9 +68,10 @@ pub fn run(root: &Path, lang: Lang, moves: &[PlannedMove], mut on_step: impl FnM
         let name = m.from.file_name().context("Dateiname fehlt")?;
         let to = free_name(&dir, name);
         if let Err(e) = move_verified(&m.from, &to) {
-            eprintln!("Übersprungen: {} ({e})", m.from.display());
+            log::error(format!("Übersprungen: {} ({e})", m.from.display()));
             continue;
         }
+        log::info(format!("Verschoben: {} → {}", m.from.display(), to.display()));
         let e = JournalEntry { from: m.from.clone(), to };
         writeln!(jf, "{}", serde_json::to_string(&e)?)?;
         jf.flush()?;
@@ -98,6 +100,7 @@ pub fn undo_last(root: &Path) -> Result<usize> {
                 let _ = fs::create_dir_all(d);
             }
             if move_verified(&e.to, &e.from).is_ok() {
+                log::info(format!("Zurückgeholt: {} → {}", e.to.display(), e.from.display()));
                 n += 1;
             }
         }

@@ -6,7 +6,9 @@ Status: ✅ in v0.1 · 🔜 geplant v0.2 · 💡 Idee
 |----------|--------|---------|
 | CLI `tidyframe <Ordner>` mit `--dry-run`, `--lang`, `--threads`/`--limit` | ✅ | |
 | GUI mit Ordnerwahl, Drag-and-Drop, Fortschritt | ✅ | egui, responsive |
-| Leistungsanzeige CPU / RAM / GPU in Prozent | ✅ | GPU nur wenn auslesbar (NVIDIA via NVML) |
+| Gauges CPU / RAM / GPU / Datenträger, nach Last eingefärbt | ✅ | GPU über NVML oder Windows-Zähler (alle Hersteller) |
+| Protokoll-Fenster mit Filter, Kopieren, Speichern | ✅ | auch `.tidyframe/log.txt` |
+| RAM-Limit für Bilddaten | ✅ | Regler in Prozent |
 | Regler „Anteil für TidyFrame“ in Prozent | ✅ | steuert Threads und Batch-Größe, live änderbar |
 | Exakte Duplikate (BLAKE3) | ✅ | |
 | Ähnliche Bilder (Perceptual Hash, einstellbare Schwelle) | ✅ | |

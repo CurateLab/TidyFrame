@@ -1,8 +1,9 @@
 use crate::config::{Bucket, Config, Lang, ALL_BUCKETS};
 use crate::execute;
+use crate::log::{self, Level};
 use crate::pipeline::{self, Progress, Report, Step};
 use crate::resources::{Budget, Monitor, Stats};
-use eframe::egui;
+use eframe::egui::{self, Color32, Pos2, Shape, Stroke, Vec2};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -15,6 +16,12 @@ pub struct App {
     lang: Lang,
     threshold: u32,
     limit: usize,
+    ram_limit: usize,
+    gpu_limit: usize,
+    show_log: bool,
+    autostart: bool,
+    log_level: Level,
+    log_follow: bool,
     budget: Budget,
     progress: Arc<Progress>,
     result: Shared,
@@ -34,6 +41,12 @@ impl App {
             lang: Lang::De,
             threshold: 6,
             limit: 75,
+            ram_limit: 25,
+            gpu_limit: 75,
+            show_log: true,
+            autostart: false,
+            log_level: Level::Info,
+            log_follow: true,
             budget: Budget::new(75),
             progress: Arc::new(Progress::default()),
             result: Arc::new(Mutex::new(None)),
@@ -44,10 +57,6 @@ impl App {
             stats: Stats::default(),
             last_sample: Instant::now() - Duration::from_secs(5),
         }
-    }
-
-    fn tr(&self, de: &'static str, en: &'static str) -> &'static str {
-        if self.lang == Lang::De { de } else { en }
     }
 
     fn start(&mut self) {
@@ -66,14 +75,98 @@ impl App {
         });
     }
 
-    fn usage_bar(ui: &mut egui::Ui, label: &str, total: f32, own: f32) {
-        ui.label(label);
-        ui.add(
-            egui::ProgressBar::new((total / 100.0).clamp(0.0, 1.0))
-                .text(format!("PC {:.0} %  ·  TidyFrame {:.0} %", total, own))
-                .desired_width(ui.available_width()),
-        );
+    /// Runder Messer; Farbe wechselt mit der Last (grün → gelb → rot). Innerer Bogen: Anteil von TidyFrame.
+    fn gauge(ui: &mut egui::Ui, label: &str, total: Option<f32>, own: Option<f32>, na: &str) {
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(108.0, 122.0), egui::Sense::hover());
+        let painter = ui.painter_at(rect);
+        let c = Pos2::new(rect.center().x, rect.top() + 56.0);
+        let r = 46.0;
+        let arc = |radius: f32, frac: f32| -> Vec<Pos2> {
+            let (start, sweep) = (135f32.to_radians(), 270f32.to_radians() * frac.clamp(0.0, 1.0));
+            let n = ((sweep / 0.06) as usize).max(2);
+            (0..=n).map(|i| {
+                let a = start + sweep * i as f32 / n as f32;
+                Pos2::new(c.x + radius * a.cos(), c.y + radius * a.sin())
+            }).collect()
+        };
+        let track = ui.visuals().widgets.noninteractive.bg_fill.gamma_multiply(1.6);
+        painter.add(Shape::line(arc(r, 1.0), Stroke::new(10.0_f32, track)));
+        let text_col = ui.visuals().text_color();
+        match total {
+            Some(t) => {
+                painter.add(Shape::line(arc(r, t / 100.0), Stroke::new(10.0_f32, load_color(t))));
+                if let Some(o) = own {
+                    painter.add(Shape::line(arc(r - 11.0, o / 100.0), Stroke::new(4.0_f32, Color32::from_rgb(70, 150, 255))));
+                }
+                painter.text(c, egui::Align2::CENTER_CENTER, format!("{:.0} %", t), egui::FontId::proportional(20.0), text_col);
+            }
+            None => {
+                painter.text(c, egui::Align2::CENTER_CENTER, "–", egui::FontId::proportional(20.0), text_col.gamma_multiply(0.5));
+            }
+        }
+        painter.text(Pos2::new(c.x, rect.bottom() - 26.0), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(14.0), text_col);
+        let sub = match (total, own) {
+            (Some(_), Some(o)) => format!("TidyFrame {:.0} %", o),
+            (Some(_), None) => String::new(),
+            _ => na.to_string(),
+        };
+        painter.text(Pos2::new(c.x, rect.bottom() - 9.0), egui::Align2::CENTER_CENTER, sub, egui::FontId::proportional(11.0), text_col.gamma_multiply(0.6));
+        if let Some(t) = total {
+            resp.on_hover_text(format!("PC {:.0} %{}", t, own.map(|o| format!(" · TidyFrame {:.0} %", o)).unwrap_or_default()));
+        }
     }
+
+    fn log_panel(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(tr(self.lang, "Protokoll", "Log"));
+            ui.selectable_value(&mut self.log_level, Level::Debug, tr(self.lang, "Alles", "All"));
+            ui.selectable_value(&mut self.log_level, Level::Info, "Info");
+            ui.selectable_value(&mut self.log_level, Level::Warn, tr(self.lang, "Warnungen", "Warnings"));
+            ui.checkbox(&mut self.log_follow, tr(self.lang, "Mitlaufen", "Follow"));
+            if ui.button(tr(self.lang, "Kopieren", "Copy")).clicked() {
+                ui.ctx().copy_text(log::text(self.log_level));
+            }
+            if ui.button(tr(self.lang, "Speichern …", "Save …")).clicked() {
+                if let Some(p) = rfd::FileDialog::new().set_file_name("tidyframe-log.txt").save_file() {
+                    let _ = std::fs::write(p, log::text(self.log_level));
+                }
+            }
+            if ui.button(tr(self.lang, "Leeren", "Clear")).clicked() {
+                log::clear();
+            }
+        });
+        let min = self.log_level;
+        let follow = self.log_follow;
+        log::with_entries(|all| {
+            let idx: Vec<usize> = (0..all.len()).filter(|&i| all[i].level >= min).collect();
+            let row_h = ui.text_style_height(&egui::TextStyle::Monospace);
+            egui::ScrollArea::both().auto_shrink([false, false]).stick_to_bottom(follow).show_rows(ui, row_h, idx.len(), |ui, range| {
+                for i in range {
+                    let e = &all[idx[i]];
+                    let col = match e.level {
+                        Level::Error => Color32::LIGHT_RED,
+                        Level::Warn => Color32::from_rgb(230, 190, 60),
+                        Level::Debug => ui.visuals().text_color().gamma_multiply(0.55),
+                        Level::Info => ui.visuals().text_color(),
+                    };
+                    ui.add(egui::Label::new(egui::RichText::new(e.line()).monospace().color(col)).extend());
+                }
+            });
+        });
+    }
+}
+
+fn tr(l: Lang, de: &'static str, en: &'static str) -> &'static str {
+    if l == Lang::De { de } else { en }
+}
+
+fn load_color(pct: f32) -> Color32 {
+    let f = (pct / 100.0).clamp(0.0, 1.0);
+    let (g, y, r) = ((60.0, 190.0, 90.0), (235.0, 195.0, 40.0), (225.0, 60.0, 50.0));
+    let lerp = |a: (f32, f32, f32), b: (f32, f32, f32), t: f32| {
+        Color32::from_rgb((a.0 + (b.0 - a.0) * t) as u8, (a.1 + (b.1 - a.1) * t) as u8, (a.2 + (b.2 - a.2) * t) as u8)
+    };
+    if f < 0.5 { lerp(g, y, f / 0.5) } else { lerp(y, r, (f - 0.5) / 0.5) }
 }
 
 impl eframe::App for App {
@@ -83,6 +176,10 @@ impl eframe::App for App {
             self.last_sample = Instant::now();
         }
         ctx.request_repaint_after(Duration::from_millis(500));
+        if self.autostart {
+            self.autostart = false;
+            self.start();
+        }
         if let Some(f) = ctx.input(|i| i.raw.dropped_files.first().and_then(|d| d.path.clone())) {
             self.folder = Some(if f.is_dir() { f } else { f.parent().map(|p| p.to_path_buf()).unwrap_or(f) });
         }
@@ -94,6 +191,11 @@ impl eframe::App for App {
             }
         }
 
+        if self.show_log {
+            egui::TopBottomPanel::bottom("log").resizable(true).default_height(190.0).min_height(80.0).show(ctx, |ui| {
+                self.log_panel(ui);
+            });
+        }
         egui::CentralPanel::default().show(ctx, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -101,6 +203,8 @@ impl eframe::App for App {
                     ui.separator();
                     ui.selectable_value(&mut self.lang, Lang::De, "Deutsch");
                     ui.selectable_value(&mut self.lang, Lang::En, "English");
+                    ui.separator();
+                    ui.checkbox(&mut self.show_log, tr(self.lang, "Protokoll anzeigen", "Show log"));
                 });
                 ui.separator();
                 if ui.available_width() >= 820.0 {
@@ -122,49 +226,67 @@ impl App {
     fn controls(&mut self, ui: &mut egui::Ui) {
                 // Ordner
                 ui.horizontal_wrapped(|ui| {
-                    if ui.add_enabled(!self.running, egui::Button::new(self.tr("Ordner wählen …", "Choose folder …"))).clicked() {
+                    if ui.add_enabled(!self.running, egui::Button::new(tr(self.lang, "Ordner wählen …", "Choose folder …"))).clicked() {
                         if let Some(p) = rfd::FileDialog::new().pick_folder() {
                             self.folder = Some(p);
                         }
                     }
                     match &self.folder {
                         Some(p) => ui.monospace(p.display().to_string()),
-                        None => ui.weak(self.tr("… oder Ordner hierher ziehen", "… or drop a folder here")),
+                        None => ui.weak(tr(self.lang, "… oder Ordner hierher ziehen", "… or drop a folder here")),
                     };
                 });
 
                 ui.add_space(6.0);
-                let dry_label = self.tr("Trockenlauf (nur anzeigen, nichts verschieben)", "Dry run (preview only, move nothing)");
+                let dry_label = tr(self.lang, "Trockenlauf (nur anzeigen, nichts verschieben)", "Dry run (preview only, move nothing)");
                 ui.checkbox(&mut self.dry_run, dry_label);
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(self.tr("Ähnlichkeit (Abstand)", "Similarity (distance)"));
+                    ui.label(tr(self.lang, "Ähnlichkeit (Abstand)", "Similarity (distance)"));
                     ui.add(egui::Slider::new(&mut self.threshold, 0..=16));
                 });
 
                 // Leistung
                 ui.add_space(8.0);
                 ui.group(|ui| {
-                    ui.strong(self.tr("Leistung des PCs", "PC performance"));
+                    ui.strong(tr(self.lang, "Leistung des PCs (blau innen: TidyFrame)", "PC performance (blue inner arc: TidyFrame)"));
                     let s = self.stats;
-                    Self::usage_bar(ui, "CPU", s.cpu_total, s.cpu_self);
-                    Self::usage_bar(ui, "RAM", s.ram_total, s.ram_self);
-                    match s.gpu {
-                        Some(g) => Self::usage_bar(ui, "GPU", g, 0.0),
-                        None => {
-                            ui.label("GPU");
-                            ui.weak(self.tr("nicht auslesbar", "not available"));
-                        }
-                    }
+                    let na = tr(self.lang, "nicht auslesbar", "not available");
+                    ui.horizontal_wrapped(|ui| {
+                        Self::gauge(ui, "CPU", Some(s.cpu_total), Some(s.cpu_self), na);
+                        Self::gauge(ui, "RAM", Some(s.ram_total), Some(s.ram_self), na);
+                        Self::gauge(ui, "GPU", s.gpu, None, na);
+                        Self::gauge(ui, tr(self.lang, "Datenträger", "Disk"), s.disk, None, na);
+                    });
                     ui.add_space(4.0);
-                    ui.label(self.tr("TidyFrame darf verwenden:", "TidyFrame may use:"));
-                    if ui.add(egui::Slider::new(&mut self.limit, 1..=100).suffix(" %").trailing_fill(true)).changed() {
-                        self.budget.set_percent(self.limit);
-                    }
+                    ui.label(tr(self.lang, "TidyFrame darf verwenden:", "TidyFrame may use:"));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("CPU");
+                        if ui.add(egui::Slider::new(&mut self.limit, 1..=100).suffix(" %").trailing_fill(true)).changed() {
+                            self.budget.set_percent(self.limit);
+                            log::info(format!("CPU-Anteil auf {} % gestellt ({} von {} Kernen)", self.limit, self.budget.threads(), self.budget.cores()));
+                        }
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("RAM");
+                        if ui.add(egui::Slider::new(&mut self.ram_limit, 1..=90).suffix(" %").trailing_fill(true)).changed() {
+                            self.budget.set_ram_percent(self.ram_limit);
+                            log::info(format!("RAM-Limit auf {} % gestellt ({} MB für Bilddaten)", self.ram_limit, self.budget.ram_cap_bytes() / 1_048_576));
+                        }
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("GPU");
+                        if ui.add(egui::Slider::new(&mut self.gpu_limit, 1..=100).suffix(" %").trailing_fill(true)).changed() {
+                            self.budget.set_gpu_percent(self.gpu_limit);
+                            log::info(format!("GPU-Anteil auf {} % gestellt", self.gpu_limit));
+                        }
+                    });
                     ui.weak(format!(
-                        "{} {} / {}",
-                        self.tr("Rechenkerne:", "Cores:"),
+                        "{} {} / {} · RAM-Limit {} MB · {}",
+                        tr(self.lang, "Rechenkerne:", "Cores:"),
                         self.budget.threads(),
-                        self.budget.cores()
+                        self.budget.cores(),
+                        self.budget.ram_cap_bytes() / 1_048_576,
+                        tr(self.lang, "GPU-Anteil wirkt bei der KI-Analyse (v0.2)", "GPU share applies to AI analysis (v0.2)")
                     ));
                 });
 
@@ -172,18 +294,18 @@ impl App {
                 ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui| {
                     if self.running {
-                        if ui.button(self.tr("Abbrechen", "Cancel")).clicked() {
+                        if ui.button(tr(self.lang, "Abbrechen", "Cancel")).clicked() {
                             self.progress.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
                         }
                     } else if ui
-                        .add_enabled(self.folder.is_some(), egui::Button::new(if self.dry_run { self.tr("Plan erstellen", "Create plan") } else { self.tr("Sortieren", "Sort") }))
+                        .add_enabled(self.folder.is_some(), egui::Button::new(if self.dry_run { tr(self.lang, "Plan erstellen", "Create plan") } else { tr(self.lang, "Sortieren", "Sort") }))
                         .clicked()
                     {
                         self.start();
                     }
-                    if ui.add_enabled(!self.running && self.folder.is_some(), egui::Button::new(self.tr("Letzten Lauf rückgängig", "Undo last run"))).clicked() {
+                    if ui.add_enabled(!self.running && self.folder.is_some(), egui::Button::new(tr(self.lang, "Letzten Lauf rückgängig", "Undo last run"))).clicked() {
                         self.message = match execute::undo_last(self.folder.as_ref().unwrap()) {
-                            Ok(n) => format!("{} {}", n, self.tr("Dateien zurückgeholt", "files restored")),
+                            Ok(n) => format!("{} {}", n, tr(self.lang, "Dateien zurückgeholt", "files restored")),
                             Err(e) => e.to_string(),
                         };
                     }
@@ -195,17 +317,17 @@ impl App {
                 if self.running {
                     let p = &self.progress;
                     let name = match p.step() {
-                        Step::Scan => self.tr("Suchen", "Scanning"),
-                        Step::Analyze => self.tr("Analysieren", "Analyzing"),
-                        Step::Plan => self.tr("Planen", "Planning"),
-                        Step::Move => self.tr("Verschieben", "Moving"),
+                        Step::Scan => tr(self.lang, "Suchen", "Scanning"),
+                        Step::Analyze => tr(self.lang, "Analysieren", "Analyzing"),
+                        Step::Plan => tr(self.lang, "Planen", "Planning"),
+                        Step::Move => tr(self.lang, "Verschieben", "Moving"),
                         _ => "",
                     };
                     let done = p.done.load(std::sync::atomic::Ordering::SeqCst);
                     let total = p.total.load(std::sync::atomic::Ordering::SeqCst);
                     ui.add(egui::ProgressBar::new(p.percent() / 100.0).text(format!("{name}: {done}/{total} · {:.0} %", p.percent())));
                     let eta = p.eta_secs().map(|s| format!("{}:{:02}", s / 60, s % 60)).unwrap_or_else(|| "–".into());
-                    ui.label(format!("{:.1} {} · {} {}", p.rate(), self.tr("Bilder/s", "images/s"), self.tr("Restzeit", "ETA"), eta));
+                    ui.label(format!("{:.1} {} · {} {}", p.rate(), tr(self.lang, "Bilder/s", "images/s"), tr(self.lang, "Restzeit", "ETA"), eta));
                     ui.weak(p.current.lock().unwrap().clone());
                 }
                 if !self.message.is_empty() {
@@ -217,16 +339,16 @@ impl App {
                     ui.separator();
                     ui.strong(format!(
                         "{}: {} · {} {}",
-                        self.tr("Gefunden", "Found"),
+                        tr(self.lang, "Gefunden", "Found"),
                         rep.scanned,
                         rep.moves.len(),
-                        if rep.dry_run { self.tr("würden verschoben", "would be moved") } else { self.tr("verschoben", "moved") }
+                        if rep.dry_run { tr(self.lang, "würden verschoben", "would be moved") } else { tr(self.lang, "verschoben", "moved") }
                     ));
                     for b in ALL_BUCKETS {
                         ui.label(format!("{}: {}", b.dir(self.lang), rep.count(b)));
                     }
                     ui.add_space(4.0);
-                    egui::CollapsingHeader::new(self.tr("Einzelheiten", "Details")).show(ui, |ui| {
+                    egui::CollapsingHeader::new(tr(self.lang, "Einzelheiten", "Details")).show(ui, |ui| {
                         for m in rep.moves.iter().take(2000) {
                             let tag = match m.bucket {
                                 Bucket::Duplicates => "=",
@@ -240,7 +362,7 @@ impl App {
     }
 }
 
-pub fn run(folder: Option<PathBuf>) -> eframe::Result<()> {
+pub fn run(folder: Option<PathBuf>, autostart: bool) -> eframe::Result<()> {
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1000.0, 640.0])
@@ -248,5 +370,5 @@ pub fn run(folder: Option<PathBuf>) -> eframe::Result<()> {
             .with_drag_and_drop(true),
         ..Default::default()
     };
-    eframe::run_native("TidyFrame", opts, Box::new(move |_| Ok(Box::new(App::new(folder.clone())))))
+    eframe::run_native("TidyFrame", opts, Box::new(move |_| Ok(Box::new({ let mut a = App::new(folder.clone()); a.autostart = autostart; a }))))
 }

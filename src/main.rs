@@ -32,6 +32,12 @@ struct Args {
     /// Ähnlichkeit: maximaler Abstand 0-64
     #[arg(long, default_value_t = 6)]
     threshold: u32,
+    /// Protokoll auf stderr ausgeben
+    #[arg(long)]
+    verbose: bool,
+    /// In der Oberfläche sofort starten
+    #[arg(long)]
+    start: bool,
     /// Oberfläche starten (auch mit Ordner)
     #[arg(long)]
     gui: bool,
@@ -44,9 +50,10 @@ fn main() -> anyhow::Result<()> {
         unsafe {
             FreeConsole();
         }
-        gui::run(a.folder).map_err(|e| anyhow::anyhow!("{e}"))?;
+        gui::run(a.folder, a.start).map_err(|e| anyhow::anyhow!("{e}"))?;
         return Ok(());
     }
+    tidyframe::log::set_stderr(a.verbose);
     let root = a.folder.unwrap();
     if a.undo {
         println!("{} Dateien zurückgeholt", execute::undo_last(&root)?);

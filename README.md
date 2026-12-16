@@ -17,7 +17,9 @@ Offline-Foto-Sortierer in Rust. Findet Duplikate nach **Inhalt** (nie nach Namen
 - Defekte Dateien → `fehler`
 - Trockenlauf, Journal, „Letzten Lauf rückgängig“, Cache (fortsetzbar)
 - Es wird nie gelöscht, nur verschoben, Größe bzw. Hash werden geprüft
-- GUI mit CPU/RAM/GPU in Prozent und Regler „TidyFrame darf verwenden“ (Rechenkerne live änderbar)
+- GUI mit runden Gauges für CPU, RAM, GPU (jede Marke über Windows-Zähler) und Datenträger, je nach Last grün/gelb/rot; innen blau der Anteil von TidyFrame
+- Regler „TidyFrame darf verwenden“ für CPU (Rechenkerne live), RAM (Limit für gleichzeitig geladene Bilddaten) und GPU (wirkt bei der KI-Analyse ab v0.2)
+- Protokoll-Fenster: jede Entscheidung mit Grund, filterbar, kopier- und speicherbar; zusätzlich `.tidyframe/log.txt` im Ordner
 - Deutsch/Englisch (Oberfläche und Ordnernamen)
 
 Geplant für v0.2: Personenerkennung (YOLO), Themen per CLIP, HEIC, GPU über ONNX Runtime, Installer. Siehe [Fahrplan](docs/ROADMAP.md).
@@ -29,7 +31,8 @@ tidyframe.exe                         # Oberfläche
 tidyframe.exe D:\Fotos                # Trockenlauf: zeigt nur, was passieren würde
 tidyframe.exe D:\Fotos --apply        # wirklich verschieben
 tidyframe.exe D:\Fotos --undo         # letzten Lauf rückgängig
-tidyframe.exe D:\Fotos --limit 50 --lang en --threshold 6
+tidyframe.exe D:\Fotos --limit 50 --lang en --threshold 6 --verbose   # Protokoll auf stderr
+tidyframe.exe D:\Fotos --gui --start  # Oberfläche öffnen und sofort Plan erstellen
 ```
 
 Ordner kann auch per Drag-and-Drop auf das Fenster gezogen werden.
