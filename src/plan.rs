@@ -1,6 +1,7 @@
 use crate::config::Bucket;
 use crate::hashing::{hamming, Analysis};
 use crate::scan::FileEntry;
+use rayon::prelude::*;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -72,15 +73,20 @@ pub fn build(items: &[Item], threshold: u32) -> Vec<PlannedMove> {
         }
         r
     }
-    for a in 0..cand.len() {
-        let ha = items[cand[a]].analysis.dhash.unwrap();
-        for b in (a + 1)..cand.len() {
-            if hamming(ha, items[cand[b]].analysis.dhash.unwrap()) <= threshold {
-                let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
-                if ra != rb {
-                    parent[ra] = rb;
-                }
-            }
+    // Paarvergleich parallel über alle Kerne; Zusammenführen danach seriell.
+    let hashes: Vec<u64> = cand.iter().map(|&i| items[i].analysis.dhash.unwrap()).collect();
+    let edges: Vec<(usize, usize)> = (0..hashes.len())
+        .into_par_iter()
+        .flat_map_iter(|a| {
+            let ha = hashes[a];
+            let hs = &hashes;
+            ((a + 1)..hs.len()).filter(move |&b| hamming(ha, hs[b]) <= threshold).map(move |b| (a, b))
+        })
+        .collect();
+    for (a, b) in edges {
+        let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
+        if ra != rb {
+            parent[ra] = rb;
         }
     }
     let mut sim: HashMap<usize, Vec<usize>> = HashMap::new();

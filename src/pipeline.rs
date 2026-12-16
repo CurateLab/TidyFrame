@@ -165,7 +165,8 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
 
     progress.begin(Step::Plan, 0);
     let items: Vec<Item> = results.iter().map(|(f, a)| Item { file: f, analysis: a }).collect();
-    let moves = plan::build(&items, cfg.similar_threshold);
+    let plan_pool = rayon::ThreadPoolBuilder::new().num_threads(budget.threads()).build()?;
+    let moves = plan_pool.install(|| plan::build(&items, cfg.similar_threshold));
     for m in &moves {
         let why = match (m.bucket, &m.keep) {
             (Bucket::Duplicates, Some(k)) => format!("identischer Inhalt wie {}", k.display()),
