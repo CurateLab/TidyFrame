@@ -340,15 +340,39 @@ impl App {
                 if let Some(rep) = &self.report {
                     ui.add_space(8.0);
                     ui.separator();
-                    ui.strong(format!(
-                        "{}: {} · {} {}",
-                        tr(self.lang, "Gefunden", "Found"),
+                    let l = self.lang;
+                    let stay = rep.scanned.saturating_sub(rep.moves.len());
+                    let heading = if rep.dry_run {
+                        tr(l, "Das ist nur ein Plan, es wurde nichts verändert.", "This is only a plan, nothing was changed.")
+                    } else {
+                        tr(l, "Fertig. Die Dateien wurden verschoben, nichts wurde gelöscht.", "Done. Files were moved, nothing was deleted.")
+                    };
+                    ui.strong(heading);
+                    ui.label(format!(
+                        "{} {} {} {} {}.",
                         rep.scanned,
-                        rep.moves.len(),
-                        if rep.dry_run { tr(self.lang, "würden verschoben", "would be moved") } else { tr(self.lang, "verschoben", "moved") }
+                        tr(l, "Bilder geprüft:", "images checked:"),
+                        stay,
+                        tr(l, "bleiben unverändert liegen,", "stay where they are,"),
+                        format!("{} {}", rep.moves.len(), if rep.dry_run { tr(l, "würden verschoben", "would be moved") } else { tr(l, "wurden verschoben", "were moved") })
                     ));
+                    ui.add_space(4.0);
+                    let explain = |b: Bucket| match (b, l) {
+                        (Bucket::Duplicates, Lang::De) => "exakt gleiche Datei wie ein Original, sicher löschbar",
+                        (Bucket::Duplicates, Lang::En) => "exact same file as an original, safe to delete",
+                        (Bucket::Similar, Lang::De) => "sieht fast gleich aus wie ein Original, bitte selbst ansehen",
+                        (Bucket::Similar, Lang::En) => "looks almost like an original, please review yourself",
+                        (Bucket::Errors, Lang::De) => "Datei ist kaputt oder nicht lesbar",
+                        (Bucket::Errors, Lang::En) => "file is broken or unreadable",
+                    };
                     for b in ALL_BUCKETS {
-                        ui.label(format!("{}: {}", b.dir(self.lang), rep.count(b)));
+                        let n = rep.count(b);
+                        if n > 0 {
+                            ui.label(format!("• {} × Ordner „{}“: {}", n, b.dir(l), explain(b)));
+                        }
+                    }
+                    if rep.moves.is_empty() {
+                        ui.label(tr(l, "Nichts zu tun: keine Duplikate, keine ähnlichen, keine defekten Bilder.", "Nothing to do: no duplicates, similar or broken images."));
                     }
                     ui.add_space(4.0);
                     egui::CollapsingHeader::new(tr(self.lang, "Einzelheiten", "Details")).show(ui, |ui| {
@@ -358,7 +382,7 @@ impl App {
                                 Bucket::Similar => "≈",
                                 Bucket::Errors => "!",
                             };
-                            ui.monospace(format!("{tag} {}", m.from.display()));
+                            ui.monospace(format!("{tag} {}{}", m.from.display(), m.keep.as_ref().map(|k| format!("  ←  {}", k.display())).unwrap_or_default()));
                         }
                     });
                 }

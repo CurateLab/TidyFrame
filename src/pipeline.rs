@@ -178,7 +178,7 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
     }
     let cand: Vec<usize> = groups.values().filter(|g| g.len() > 1).flatten().copied().filter(|&i| an[i].blake3.is_none()).collect();
     log::info(format!(
-        "Stufe 1: {} Bilder ohne gleiche Größe/Teil-Hash sind sicher keine exakten Duplikate; {} Kandidaten für den Voll-Hash",
+        "Schnellprüfung: {} Bilder sind einzigartig (Größe, Anfang und Ende passen zu keinem anderen) und müssen nicht verglichen werden; {} Bilder könnten Kopien sein und werden genau verglichen",
         files.len() - groups.values().filter(|g| g.len() > 1).map(|g| g.len()).sum::<usize>(),
         cand.len()
     ));
@@ -217,7 +217,7 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
         dup_groups.push((rep, g.clone()));
     }
     log::info(format!(
-        "Stufe 2: {} exakte Gruppen, {} Kopien müssen nicht dekodiert werden",
+        "Genauer Vergleich: {} Gruppen identischer Dateien gefunden; {} Kopien davon müssen nicht mehr als Bild geöffnet werden",
         dup_groups.len(),
         skip.iter().filter(|s| **s).count()
     ));
