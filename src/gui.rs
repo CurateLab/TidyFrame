@@ -3,6 +3,7 @@ use crate::execute;
 use crate::log::{self, Level};
 use crate::pipeline::{self, Progress, Report, Step};
 use crate::resources::{Budget, Monitor, Stats};
+use crate::theme;
 use eframe::egui::{self, Color32, Pos2, Shape, Stroke, Vec2};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -98,10 +99,10 @@ impl App {
                 if let Some(o) = own {
                     painter.add(Shape::line(arc(r - 11.0, o / 100.0), Stroke::new(4.0_f32, Color32::from_rgb(70, 150, 255))));
                 }
-                painter.text(c, egui::Align2::CENTER_CENTER, format!("{:.0} %", t), egui::FontId::proportional(20.0), text_col);
+                painter.text(c, egui::Align2::CENTER_CENTER, format!("{:.0} %", t), egui::FontId::monospace(22.0), text_col);
             }
             None => {
-                painter.text(c, egui::Align2::CENTER_CENTER, "–", egui::FontId::proportional(20.0), text_col.gamma_multiply(0.5));
+                painter.text(c, egui::Align2::CENTER_CENTER, "–", egui::FontId::monospace(22.0), text_col.gamma_multiply(0.5));
             }
         }
         painter.text(Pos2::new(c.x, rect.bottom() - 26.0), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(14.0), text_col);
@@ -192,22 +193,75 @@ impl eframe::App for App {
             }
         }
 
-        if self.show_log {
-            egui::TopBottomPanel::bottom("log").resizable(true).default_height(190.0).min_height(80.0).show(ctx, |ui| {
-                self.log_panel(ui);
+        let l = self.lang;
+        let step = self.progress.step();
+        let stage = match step {
+            Step::Scan => tr(l, "Suchen", "Scanning"),
+            Step::Quick => tr(l, "Stufe 1: Schnellprüfung", "Stage 1: quick check"),
+            Step::Exact => tr(l, "Stufe 2: Inhalt vergleichen", "Stage 2: compare content"),
+            Step::Decode => tr(l, "Stufe 3: Bilder grob prüfen", "Stage 3: coarse image check"),
+            Step::Refine => tr(l, "Stufe 4: unklare Fälle fein prüfen", "Stage 4: fine check of unclear cases"),
+            Step::Plan => tr(l, "Planen", "Planning"),
+            Step::Move => tr(l, "Verschieben", "Moving"),
+            _ => tr(l, "Läuft", "Running"),
+        };
+
+        // Kopfzeile
+        egui::TopBottomPanel::top("header")
+            .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(16, 10)).stroke(Stroke::new(1.0_f32, theme::BORDER)))
+            .show(ctx, |ui| {
+                let title = |app: &Self, ui: &mut egui::Ui| {
+                    ui.label(egui::RichText::new("TidyFrame").size(20.0).strong());
+                    if app.running {
+                        theme::pill(ui, theme::ACCENT, stage);
+                    } else if app.report.is_some() {
+                        theme::pill(ui, Color32::from_rgb(60, 190, 90), tr(l, "Fertig", "Done"));
+                    } else {
+                        theme::pill(ui, theme::MUTED, tr(l, "Bereit", "Ready"));
+                    }
+                };
+                if ui.available_width() >= 640.0 {
+                    ui.horizontal(|ui| {
+                        title(self, ui);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.header_controls(ui));
+                    });
+                } else {
+                    ui.horizontal(|ui| title(self, ui));
+                    ui.horizontal_wrapped(|ui| self.header_controls(ui));
+                }
             });
-        }
-        egui::CentralPanel::default().show(ctx, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.heading("TidyFrame");
-                    ui.separator();
-                    ui.selectable_value(&mut self.lang, Lang::De, "Deutsch");
-                    ui.selectable_value(&mut self.lang, Lang::En, "English");
-                    ui.separator();
-                    ui.checkbox(&mut self.show_log, tr(self.lang, "Protokoll anzeigen", "Show log"));
+
+        // Statuszeile
+        egui::TopBottomPanel::bottom("status")
+            .exact_height(26.0)
+            .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(16, 4)))
+            .show(ctx, |ui| {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} {}/{} · RAM {} MB · v{}",
+                        tr(l, "Rechenkerne", "Cores"),
+                        self.budget.threads(),
+                        self.budget.cores(),
+                        self.budget.ram_cap_bytes() / 1_048_576,
+                        env!("CARGO_PKG_VERSION")
+                    ))
+                    .small()
+                    .color(theme::MUTED),
+                );
+            });
+
+        if self.show_log {
+            egui::TopBottomPanel::bottom("log")
+                .resizable(true)
+                .default_height(190.0)
+                .min_height(80.0)
+                .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(16, 8)).stroke(Stroke::new(1.0_f32, theme::BORDER)))
+                .show(ctx, |ui| {
+                    self.log_panel(ui);
                 });
-                ui.separator();
+        }
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::same(16))).show(ctx, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 if ui.available_width() >= 820.0 {
                     // Breit: Einstellungen links, Fortschritt und Ergebnis rechts.
                     ui.columns(2, |cols| {
@@ -216,6 +270,7 @@ impl eframe::App for App {
                     });
                 } else {
                     self.controls(ui);
+                    ui.add_space(10.0);
                     self.results(ui);
                 }
             });
@@ -224,169 +279,164 @@ impl eframe::App for App {
 }
 
 impl App {
+    fn header_controls(&mut self, ui: &mut egui::Ui) {
+        let l = self.lang;
+        if self.running {
+            if ui.button(tr(l, "Abbrechen", "Cancel")).clicked() {
+                self.progress.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        } else {
+            let label = if self.dry_run { tr(l, "Plan erstellen", "Create plan") } else { tr(l, "Sortieren", "Sort") };
+            if theme::primary_button(ui, self.folder.is_some(), label).clicked() {
+                self.start();
+            }
+        }
+        ui.selectable_value(&mut self.lang, Lang::En, "EN");
+        ui.selectable_value(&mut self.lang, Lang::De, "DE");
+        ui.checkbox(&mut self.show_log, tr(l, "Protokoll", "Log"));
+    }
+
     fn controls(&mut self, ui: &mut egui::Ui) {
-                // Ordner
-                ui.horizontal_wrapped(|ui| {
-                    if ui.add_enabled(!self.running, egui::Button::new(tr(self.lang, "Ordner wählen …", "Choose folder …"))).clicked() {
-                        if let Some(p) = rfd::FileDialog::new().pick_folder() {
-                            self.folder = Some(p);
-                        }
+        let l = self.lang;
+        theme::card(ui, tr(l, "Ordner", "Folder"), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if ui.add_enabled(!self.running, egui::Button::new(tr(l, "Ordner wählen …", "Choose folder …"))).clicked() {
+                    if let Some(p) = rfd::FileDialog::new().pick_folder() {
+                        self.folder = Some(p);
                     }
-                    match &self.folder {
-                        Some(p) => ui.monospace(p.display().to_string()),
-                        None => ui.weak(tr(self.lang, "… oder Ordner hierher ziehen", "… or drop a folder here")),
+                }
+                if ui.add_enabled(!self.running && self.folder.is_some(), egui::Button::new(tr(l, "Letzten Lauf rückgängig", "Undo last run"))).clicked() {
+                    self.message = match execute::undo_last(self.folder.as_ref().unwrap()) {
+                        Ok(n) => format!("{} {}", n, tr(l, "Dateien zurückgeholt", "files restored")),
+                        Err(e) => e.to_string(),
                     };
-                });
-
-                ui.add_space(6.0);
-                let dry_label = tr(self.lang, "Trockenlauf (nur anzeigen, nichts verschieben)", "Dry run (preview only, move nothing)");
-                ui.checkbox(&mut self.dry_run, dry_label);
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(tr(self.lang, "Ähnlichkeit (Abstand)", "Similarity (distance)"));
-                    ui.add(egui::Slider::new(&mut self.threshold, 0..=16));
-                });
-
-                // Leistung
-                ui.add_space(8.0);
-                ui.group(|ui| {
-                    ui.strong(tr(self.lang, "Leistung des PCs (blau innen: TidyFrame)", "PC performance (blue inner arc: TidyFrame)"));
-                    let s = self.stats;
-                    let na = tr(self.lang, "nicht auslesbar", "not available");
-                    ui.horizontal_wrapped(|ui| {
-                        Self::gauge(ui, "CPU", Some(s.cpu_total), Some(s.cpu_self), na);
-                        Self::gauge(ui, "RAM", Some(s.ram_total), Some(s.ram_self), na);
-                        Self::gauge(ui, "GPU", s.gpu, None, na);
-                        Self::gauge(ui, tr(self.lang, "Datenträger", "Disk"), s.disk, None, na);
-                    });
-                    ui.add_space(4.0);
-                    ui.label(tr(self.lang, "TidyFrame darf verwenden:", "TidyFrame may use:"));
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("CPU");
-                        if ui.add(egui::Slider::new(&mut self.limit, 1..=100).suffix(" %").trailing_fill(true)).changed() {
-                            self.budget.set_percent(self.limit);
-                            log::info(crate::tr!("CPU-Anteil auf {} % gestellt ({} von {} Kernen)", "CPU share set to {} % ({} of {} cores)", self.limit, self.budget.threads(), self.budget.cores()));
-                        }
-                    });
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("RAM");
-                        if ui.add(egui::Slider::new(&mut self.ram_limit, 1..=90).suffix(" %").trailing_fill(true)).changed() {
-                            self.budget.set_ram_percent(self.ram_limit);
-                            log::info(crate::tr!("RAM-Limit auf {} % gestellt ({} MB für Bilddaten)", "RAM limit set to {} % ({} MB for image data)", self.ram_limit, self.budget.ram_cap_bytes() / 1_048_576));
-                        }
-                    });
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("GPU");
-                        if ui.add(egui::Slider::new(&mut self.gpu_limit, 1..=100).suffix(" %").trailing_fill(true)).changed() {
-                            self.budget.set_gpu_percent(self.gpu_limit);
-                            log::info(crate::tr!("GPU-Anteil auf {} % gestellt", "GPU share set to {} %", self.gpu_limit));
-                        }
-                    });
-                    ui.weak(format!(
-                        "{} {} / {} · RAM-Limit {} MB · {}",
-                        tr(self.lang, "Rechenkerne:", "Cores:"),
-                        self.budget.threads(),
-                        self.budget.cores(),
-                        self.budget.ram_cap_bytes() / 1_048_576,
-                        tr(self.lang, "GPU-Anteil wirkt bei der KI-Analyse (v0.2)", "GPU share applies to AI analysis (v0.2)")
-                    ));
-                });
-
-                // Start / Abbruch
-                ui.add_space(8.0);
-                ui.horizontal_wrapped(|ui| {
-                    if self.running {
-                        if ui.button(tr(self.lang, "Abbrechen", "Cancel")).clicked() {
-                            self.progress.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
-                        }
-                    } else if ui
-                        .add_enabled(self.folder.is_some(), egui::Button::new(if self.dry_run { tr(self.lang, "Plan erstellen", "Create plan") } else { tr(self.lang, "Sortieren", "Sort") }))
-                        .clicked()
-                    {
-                        self.start();
-                    }
-                    if ui.add_enabled(!self.running && self.folder.is_some(), egui::Button::new(tr(self.lang, "Letzten Lauf rückgängig", "Undo last run"))).clicked() {
-                        self.message = match execute::undo_last(self.folder.as_ref().unwrap()) {
-                            Ok(n) => format!("{} {}", n, tr(self.lang, "Dateien zurückgeholt", "files restored")),
-                            Err(e) => e.to_string(),
-                        };
-                    }
-                });
-
+                }
+            });
+            match &self.folder {
+                Some(p) => ui.label(egui::RichText::new(p.display().to_string()).monospace()),
+                None => ui.label(egui::RichText::new(tr(l, "… oder Ordner hierher ziehen", "… or drop a folder here")).color(theme::MUTED)),
+            };
+        });
+        ui.add_space(10.0);
+        theme::card(ui, tr(l, "Optionen", "Options"), |ui| {
+            let dry_label = tr(l, "Trockenlauf (nur anzeigen, nichts verschieben)", "Dry run (preview only, move nothing)");
+            ui.checkbox(&mut self.dry_run, dry_label);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(tr(l, "Ähnlichkeit (Abstand)", "Similarity (distance)"));
+                ui.add(egui::Slider::new(&mut self.threshold, 0..=16));
+            });
+        });
+        ui.add_space(10.0);
+        theme::card(ui, tr(l, "Leistung des PCs (blau innen: TidyFrame)", "PC performance (blue inner arc: TidyFrame)"), |ui| {
+            let s = self.stats;
+            let na = tr(l, "nicht auslesbar", "not available");
+            ui.horizontal_wrapped(|ui| {
+                Self::gauge(ui, "CPU", Some(s.cpu_total), Some(s.cpu_self), na);
+                Self::gauge(ui, "RAM", Some(s.ram_total), Some(s.ram_self), na);
+                Self::gauge(ui, "GPU", s.gpu, None, na);
+                Self::gauge(ui, tr(l, "Datenträger", "Disk"), s.disk, None, na);
+            });
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new(tr(l, "TidyFrame darf verwenden", "TidyFrame may use").to_uppercase()).small().color(theme::MUTED).strong());
+            ui.horizontal_wrapped(|ui| {
+                ui.label("CPU");
+                if ui.add(egui::Slider::new(&mut self.limit, 1..=100).suffix(" %").trailing_fill(true)).changed() {
+                    self.budget.set_percent(self.limit);
+                    log::info(crate::tr!("CPU-Anteil auf {} % gestellt ({} von {} Kernen)", "CPU share set to {} % ({} of {} cores)", self.limit, self.budget.threads(), self.budget.cores()));
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("RAM");
+                if ui.add(egui::Slider::new(&mut self.ram_limit, 1..=90).suffix(" %").trailing_fill(true)).changed() {
+                    self.budget.set_ram_percent(self.ram_limit);
+                    log::info(crate::tr!("RAM-Limit auf {} % gestellt ({} MB für Bilddaten)", "RAM limit set to {} % ({} MB for image data)", self.ram_limit, self.budget.ram_cap_bytes() / 1_048_576));
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("GPU");
+                if ui.add(egui::Slider::new(&mut self.gpu_limit, 1..=100).suffix(" %").trailing_fill(true)).changed() {
+                    self.budget.set_gpu_percent(self.gpu_limit);
+                    log::info(crate::tr!("GPU-Anteil auf {} % gestellt", "GPU share set to {} %", self.gpu_limit));
+                }
+            });
+            ui.label(egui::RichText::new(tr(l, "GPU-Anteil wirkt bei der KI-Analyse (v0.2)", "GPU share applies to AI analysis (v0.2)")).small().color(theme::MUTED));
+        });
     }
 
     fn results(&mut self, ui: &mut egui::Ui) {
-                if self.running {
-                    let p = &self.progress;
-                    let name = match p.step() {
-                        Step::Scan => tr(self.lang, "Suchen", "Scanning"),
-                        Step::Quick => tr(self.lang, "Stufe 1: Schnellprüfung", "Stage 1: quick check"),
-                        Step::Exact => tr(self.lang, "Stufe 2: Inhalt vergleichen", "Stage 2: compare content"),
-                        Step::Decode => tr(self.lang, "Stufe 3: Bilder grob prüfen", "Stage 3: coarse image check"),
-                        Step::Refine => tr(self.lang, "Stufe 4: unklare Fälle fein prüfen", "Stage 4: fine check of unclear cases"),
-                        Step::Plan => tr(self.lang, "Planen", "Planning"),
-                        Step::Move => tr(self.lang, "Verschieben", "Moving"),
-                        _ => "",
-                    };
-                    let done = p.done.load(std::sync::atomic::Ordering::SeqCst);
-                    let total = p.total.load(std::sync::atomic::Ordering::SeqCst);
-                    ui.add(egui::ProgressBar::new(p.percent() / 100.0).text(format!("{name}: {done}/{total} · {:.0} %", p.percent())));
-                    let eta = p.eta_secs().map(|s| format!("{}:{:02}", s / 60, s % 60)).unwrap_or_else(|| "–".into());
-                    ui.label(format!("{:.1} {} · {} {}", p.rate(), tr(self.lang, "Bilder/s", "images/s"), tr(self.lang, "Restzeit", "ETA"), eta));
-                    ui.weak(p.current.lock().unwrap().clone());
-                }
-                if !self.message.is_empty() {
-                    ui.colored_label(egui::Color32::LIGHT_RED, &self.message);
-                }
-
-                if let Some(rep) = &self.report {
-                    ui.add_space(8.0);
-                    ui.separator();
-                    let l = self.lang;
-                    let stay = rep.scanned.saturating_sub(rep.moves.len());
-                    let heading = if rep.dry_run {
-                        tr(l, "Das ist nur ein Plan, es wurde nichts verändert.", "This is only a plan, nothing was changed.")
-                    } else {
-                        tr(l, "Fertig. Die Dateien wurden verschoben, nichts wurde gelöscht.", "Done. Files were moved, nothing was deleted.")
-                    };
-                    ui.strong(heading);
-                    ui.label(format!(
-                        "{} {} {} {} {}.",
-                        rep.scanned,
-                        tr(l, "Bilder geprüft:", "images checked:"),
-                        stay,
-                        tr(l, "bleiben unverändert liegen,", "stay where they are,"),
-                        format!("{} {}", rep.moves.len(), if rep.dry_run { tr(l, "würden verschoben", "would be moved") } else { tr(l, "wurden verschoben", "were moved") })
-                    ));
-                    ui.add_space(4.0);
-                    let explain = |b: Bucket| match (b, l) {
-                        (Bucket::Duplicates, Lang::De) => "exakt gleiche Datei wie ein Original, sicher löschbar",
-                        (Bucket::Duplicates, Lang::En) => "exact same file as an original, safe to delete",
-                        (Bucket::Similar, Lang::De) => "sieht fast gleich aus wie ein Original, bitte selbst ansehen",
-                        (Bucket::Similar, Lang::En) => "looks almost like an original, please review yourself",
-                        (Bucket::Errors, Lang::De) => "Datei ist kaputt oder nicht lesbar",
-                        (Bucket::Errors, Lang::En) => "file is broken or unreadable",
-                    };
-                    for b in ALL_BUCKETS {
-                        let n = rep.count(b);
-                        if n > 0 {
-                            ui.label(format!("• {} × Ordner „{}“: {}", n, b.dir(l), explain(b)));
-                        }
+        let l = self.lang;
+        if self.running {
+            theme::card(ui, tr(l, "Fortschritt", "Progress"), |ui| {
+                let p = &self.progress;
+                let done = p.done.load(std::sync::atomic::Ordering::SeqCst);
+                let total = p.total.load(std::sync::atomic::Ordering::SeqCst);
+                ui.label(egui::RichText::new(format!("{:.0} %", p.percent())).monospace().size(28.0).strong());
+                ui.add(egui::ProgressBar::new(p.percent() / 100.0).fill(theme::ACCENT).desired_width(ui.available_width()));
+                let eta = p.eta_secs().map(|s| format!("{}:{:02}", s / 60, s % 60)).unwrap_or_else(|| "–".into());
+                ui.label(format!("{done}/{total} · {:.1} {} · {} {}", p.rate(), tr(l, "Bilder/s", "images/s"), tr(l, "Restzeit", "ETA"), eta));
+                ui.label(egui::RichText::new(p.current.lock().unwrap().clone()).small().color(theme::MUTED));
+            });
+            ui.add_space(10.0);
+        }
+        if !self.message.is_empty() {
+            theme::card(ui, tr(l, "Meldung", "Message"), |ui| {
+                ui.colored_label(Color32::LIGHT_RED, &self.message);
+            });
+            ui.add_space(10.0);
+        }
+        if let Some(rep) = &self.report {
+            theme::card(ui, tr(l, "Ergebnis", "Result"), |ui| {
+                let stay = rep.scanned.saturating_sub(rep.moves.len());
+                let heading = if rep.dry_run {
+                    tr(l, "Das ist nur ein Plan, es wurde nichts verändert.", "This is only a plan, nothing was changed.")
+                } else {
+                    tr(l, "Fertig. Die Dateien wurden verschoben, nichts wurde gelöscht.", "Done. Files were moved, nothing was deleted.")
+                };
+                ui.label(egui::RichText::new(heading).strong());
+                ui.label(format!(
+                    "{} {} {} {} {} {}.",
+                    rep.scanned,
+                    tr(l, "Bilder geprüft:", "images checked:"),
+                    stay,
+                    tr(l, "bleiben unverändert liegen,", "stay where they are,"),
+                    rep.moves.len(),
+                    if rep.dry_run { tr(l, "würden verschoben", "would be moved") } else { tr(l, "wurden verschoben", "were moved") }
+                ));
+                ui.add_space(4.0);
+                let explain = |b: Bucket| match (b, l) {
+                    (Bucket::Duplicates, Lang::De) => "exakt gleiche Datei wie ein Original, sicher löschbar",
+                    (Bucket::Duplicates, Lang::En) => "exact same file as an original, safe to delete",
+                    (Bucket::Similar, Lang::De) => "sieht fast gleich aus wie ein Original, bitte selbst ansehen",
+                    (Bucket::Similar, Lang::En) => "looks almost like an original, please review yourself",
+                    (Bucket::Errors, Lang::De) => "Datei ist kaputt oder nicht lesbar",
+                    (Bucket::Errors, Lang::En) => "file is broken or unreadable",
+                };
+                for b in ALL_BUCKETS {
+                    let n = rep.count(b);
+                    if n > 0 {
+                        ui.label(format!("• {} × {} „{}“: {}", n, tr(l, "Ordner", "folder"), b.dir(l), explain(b)));
                     }
-                    if rep.moves.is_empty() {
-                        ui.label(tr(l, "Nichts zu tun: keine Duplikate, keine ähnlichen, keine defekten Bilder.", "Nothing to do: no duplicates, similar or broken images."));
-                    }
-                    ui.add_space(4.0);
-                    egui::CollapsingHeader::new(tr(self.lang, "Einzelheiten", "Details")).show(ui, |ui| {
-                        for m in rep.moves.iter().take(2000) {
-                            let tag = match m.bucket {
-                                Bucket::Duplicates => "=",
-                                Bucket::Similar => "≈",
-                                Bucket::Errors => "!",
-                            };
-                            ui.monospace(format!("{tag} {}{}", m.from.display(), m.keep.as_ref().map(|k| format!("  ←  {}", k.display())).unwrap_or_default()));
-                        }
-                    });
                 }
+                if rep.moves.is_empty() {
+                    ui.label(tr(l, "Nichts zu tun: keine Duplikate, keine ähnlichen, keine defekten Bilder.", "Nothing to do: no duplicates, similar or broken images."));
+                }
+                ui.add_space(4.0);
+                egui::CollapsingHeader::new(tr(l, "Einzelheiten", "Details")).show(ui, |ui| {
+                    for m in rep.moves.iter().take(2000) {
+                        let tag = match m.bucket {
+                            Bucket::Duplicates => "=",
+                            Bucket::Similar => "≈",
+                            Bucket::Errors => "!",
+                        };
+                        ui.monospace(format!("{tag} {}{}", m.from.display(), m.keep.as_ref().map(|k| format!("  ←  {}", k.display())).unwrap_or_default()));
+                    }
+                });
+            });
+        } else if !self.running {
+            theme::card(ui, tr(l, "Ergebnis", "Result"), |ui| {
+                ui.label(egui::RichText::new(tr(l, "Wähle einen Ordner und erstelle einen Plan. Erst im Trockenlauf wird nichts verändert.", "Choose a folder and create a plan. A dry run changes nothing.")).color(theme::MUTED));
+            });
+        }
     }
 }
 
@@ -398,5 +448,5 @@ pub fn run(folder: Option<PathBuf>, autostart: bool) -> eframe::Result<()> {
             .with_drag_and_drop(true),
         ..Default::default()
     };
-    eframe::run_native("TidyFrame", opts, Box::new(move |_| Ok(Box::new({ let mut a = App::new(folder.clone()); a.autostart = autostart; a }))))
+    eframe::run_native("TidyFrame", opts, Box::new(move |cc| { crate::theme::apply(&cc.egui_ctx); Ok(Box::new({ let mut a = App::new(folder.clone()); a.autostart = autostart; a })) }))
 }

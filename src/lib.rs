@@ -9,4 +9,5 @@ pub mod perf;
 pub mod pipeline;
 pub mod plan;
 pub mod resources;
+pub mod theme;
 pub mod scan;
