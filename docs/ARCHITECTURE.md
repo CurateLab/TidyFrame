@@ -40,6 +40,25 @@ Der Monitor (`sysinfo`, GPU via NVML wenn vorhanden) liefert jede Sekunde die Ge
 
 `eframe/egui`, `rfd` (Dialog), `clap`, `walkdir`, `rayon`, `blake3`, `image`, `sysinfo`, `serde/serde_json`, `anyhow`, `nvml-wrapper` (optional zur Laufzeit). Czkawka: Lizenz noch zu prüfen; bisher werden nur Ideen übernommen (Hash-Stufen, dHash-Ähnlichkeit), kein Code.
 
+## Stufen-Kaskade: erst grob und schnell, nur bei Unklarheit genauer
+
+Jede Stufe entscheidet, was sie sicher entscheiden kann; nur der unklare Rest geht in die nächste, teurere Stufe. Jede Stufe steht im Protokoll mit Zahlen.
+
+| Stufe | Prüfung | Kosten | Entscheidet |
+|-------|---------|--------|-------------|
+| 1 | Dateigröße + Hash von Anfang und Ende (128 KB) | sehr billig, kein Dekodieren | Einzelstücke sind sicher keine exakten Duplikate |
+| 2 | Voll-Hash (BLAKE3) nur bei Treffern aus Stufe 1 | Datei lesen | exakte Duplikate; Kopien werden danach nicht mehr dekodiert |
+| 3 | Bild dekodieren, grober 64-Bit-Hash (nur Originale und Einzelstücke) | teuer | Abstand ≤ Schwelle/2: sicher ähnlich; > Schwelle×2: sicher verschieden |
+| 4 | Feiner 256-Bit-Hash nur für die unklaren Paare dazwischen | teuer, aber selten | Abstand ≤ Schwelle×4 Bit: ähnlich |
+
+Ergebnisse jeder Stufe liegen im Cache; ein neuer Lauf überspringt, was schon bekannt ist.
+
+Geplant nach demselben Muster (v0.2):
+
+- **Personen**: kleines YOLO-Modell mit niedriger Auflösung für alle Bilder. Eindeutig Person (hoher Wert) oder eindeutig keine (sehr niedriger Wert) wird sofort entschieden; nur der Graubereich geht an ein größeres Modell oder höhere Auflösung. So bleibt der hohe Recall, ohne alle Bilder teuer zu prüfen.
+- **Themen (CLIP)**: Bild-Vektor einmal berechnen; ist der Abstand zum besten Thema deutlich größer als zum zweitbesten, ist es entschieden, sonst feinere Prüfung mit größerer Auflösung oder Mehrfach-Ausschnitten.
+- **HEIC**: zuerst eingebettete Vorschau lesen (grob), volle Dekodierung nur bei Bedarf.
+
 ## ML (v0.2)
 
 ONNX Runtime über die `ort`-Crate; Modelle (YOLO, CLIP) liegen neben der EXE im Ordner `models/` und werden bei der Installation mitgeliefert. Execution Provider: CUDA, DirectML, sonst CPU.

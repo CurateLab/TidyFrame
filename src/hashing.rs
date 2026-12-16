@@ -1,18 +1,38 @@
+//! Stufenweise Prüfsummen: erst billig (Größe, Teil-Hash), teuer nur wenn nötig (Voll-Hash, Bild).
 use crate::config::STATE_DIR;
 use crate::scan::FileEntry;
 use image::imageops::FilterType;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+const PART: u64 = 64 * 1024;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
 pub struct Analysis {
     pub size: u64,
     pub mtime: u64,
-    pub blake3: String,
-    /// Perceptual Hash (dHash); `None` bei HEIC (bis v0.2) oder Fehler.
+    /// Stufe 1: Größe + Anfang + Ende (billig).
+    #[serde(default)]
+    pub partial: Option<String>,
+    /// Stufe 2: Voll-Hash, nur bei Treffern aus Stufe 1.
+    #[serde(default)]
+    pub blake3: Option<String>,
+    /// Stufe 3: grober Bild-Hash (64 Bit).
+    #[serde(default)]
     pub dhash: Option<u64>,
+    /// Stufe 4: feiner Bild-Hash (256 Bit), nur für unklare Paare.
+    #[serde(default)]
+    pub fine: Option<[u64; 4]>,
+    #[serde(default)]
     pub broken: bool,
+}
+
+impl Analysis {
+    pub fn new(f: &FileEntry) -> Self {
+        Analysis { size: f.size, mtime: f.mtime, ..Default::default() }
+    }
 }
 
 pub fn is_heif(path: &Path) -> bool {
@@ -20,6 +40,32 @@ pub fn is_heif(path: &Path) -> bool {
         path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref(),
         Some("heic") | Some("heif")
     )
+}
+
+/// Stufe 1: liest nur Anfang und Ende der Datei.
+pub fn partial_hash(path: &Path, size: u64) -> Option<String> {
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut h = blake3::Hasher::new();
+    h.update(&size.to_le_bytes());
+    let mut buf = vec![0u8; PART.min(size) as usize];
+    f.read_exact(&mut buf).ok()?;
+    h.update(&buf);
+    if size > PART {
+        let tail = PART.min(size - PART);
+        f.seek(SeekFrom::Start(size - tail)).ok()?;
+        let mut t = vec![0u8; tail as usize];
+        f.read_exact(&mut t).ok()?;
+        h.update(&t);
+    }
+    Some(h.finalize().to_hex().to_string())
+}
+
+/// Stufe 2: ganzer Inhalt, gestreamt.
+pub fn full_hash(path: &Path) -> Option<String> {
+    let f = std::fs::File::open(path).ok()?;
+    let mut h = blake3::Hasher::new();
+    h.update_reader(f).ok()?;
+    Some(h.finalize().to_hex().to_string())
 }
 
 /// dHash: 9x8 Graustufen, Vergleich benachbarter Pixel je Zeile.
@@ -37,31 +83,55 @@ pub fn dhash(img: &image::DynamicImage) -> u64 {
     h
 }
 
+/// Feiner dHash: 17x16 Graustufen, 256 Bit.
+pub fn fine_hash(img: &image::DynamicImage) -> [u64; 4] {
+    let g = img.resize_exact(17, 16, FilterType::Lanczos3).to_luma8();
+    let mut out = [0u64; 4];
+    let mut i = 0;
+    for y in 0..16 {
+        for x in 0..16 {
+            if g.get_pixel(x, y)[0] > g.get_pixel(x + 1, y)[0] {
+                out[i / 64] |= 1 << (i % 64);
+            }
+            i += 1;
+        }
+    }
+    out
+}
+
 pub fn hamming(a: u64, b: u64) -> u32 {
     (a ^ b).count_ones()
 }
 
-/// Liest die Datei einmal, bildet Inhalts-Hash und prüft/hasht das Bild.
-pub fn analyze(f: &FileEntry) -> Analysis {
-    let bytes = match std::fs::read(&f.path) {
-        Ok(b) => b,
-        Err(_) => {
-            return Analysis { size: f.size, mtime: f.mtime, blake3: String::new(), dhash: None, broken: true }
-        }
-    };
-    let hash = blake3::hash(&bytes).to_hex().to_string();
+pub fn hamming_fine(a: &[u64; 4], b: &[u64; 4]) -> u32 {
+    a.iter().zip(b).map(|(x, y)| hamming(*x, *y)).sum()
+}
+
+pub enum Decoded {
+    /// Grober Hash (None bei HEIC, bis die Dekodierung in v0.2 kommt).
+    Ok(Option<u64>),
+    Broken,
+}
+
+/// Stufe 3: Bild lesen, dekodieren, groben Hash bilden.
+pub fn decode_coarse(path: &Path) -> Decoded {
+    let Ok(bytes) = std::fs::read(path) else { return Decoded::Broken };
     if bytes.is_empty() {
-        return Analysis { size: f.size, mtime: f.mtime, blake3: hash, dhash: None, broken: true };
+        return Decoded::Broken;
     }
-    if is_heif(&f.path) {
-        // Dekodierung folgt in v0.2; hier nur Kennung prüfen.
-        let ok = bytes.len() > 12 && &bytes[4..8] == b"ftyp";
-        return Analysis { size: f.size, mtime: f.mtime, blake3: hash, dhash: None, broken: !ok };
+    if is_heif(path) {
+        return if bytes.len() > 12 && &bytes[4..8] == b"ftyp" { Decoded::Ok(None) } else { Decoded::Broken };
     }
     match image::load_from_memory(&bytes) {
-        Ok(img) => Analysis { size: f.size, mtime: f.mtime, blake3: hash, dhash: Some(dhash(&img)), broken: false },
-        Err(_) => Analysis { size: f.size, mtime: f.mtime, blake3: hash, dhash: None, broken: true },
+        Ok(img) => Decoded::Ok(Some(dhash(&img))),
+        Err(_) => Decoded::Broken,
     }
+}
+
+/// Stufe 4: feiner Hash für unklare Paare.
+pub fn decode_fine(path: &Path) -> Option<[u64; 4]> {
+    let bytes = std::fs::read(path).ok()?;
+    image::load_from_memory(&bytes).ok().map(|i| fine_hash(&i))
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -69,7 +139,7 @@ pub struct Cache(pub HashMap<String, Analysis>);
 
 impl Cache {
     fn file(root: &Path) -> std::path::PathBuf {
-        root.join(STATE_DIR).join("cache.json")
+        root.join(STATE_DIR).join("cache2.json")
     }
     pub fn load(root: &Path) -> Cache {
         std::fs::read(Self::file(root))
@@ -106,5 +176,17 @@ mod tests {
     fn identical_images_same_hash() {
         let a = image::DynamicImage::new_rgb8(32, 32);
         assert_eq!(dhash(&a), dhash(&a.clone()));
+        assert_eq!(fine_hash(&a), fine_hash(&a.clone()));
+    }
+
+    #[test]
+    fn partial_hash_differs_by_content() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b) = (d.path().join("a"), d.path().join("b"));
+        std::fs::write(&a, vec![1u8; 200_000]).unwrap();
+        std::fs::write(&b, vec![2u8; 200_000]).unwrap();
+        assert_ne!(partial_hash(&a, 200_000), partial_hash(&b, 200_000));
+        assert_eq!(partial_hash(&a, 200_000), partial_hash(&a, 200_000));
+        assert_eq!(full_hash(&a), full_hash(&a));
     }
 }

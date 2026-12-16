@@ -10,7 +10,8 @@ Status: ✅ in v0.1 · 🔜 geplant v0.2 · 💡 Idee
 | Protokoll-Fenster mit Filter, Kopieren, Speichern | ✅ | auch `.tidyframe/log.txt` |
 | RAM-Limit für Bilddaten | ✅ | Regler in Prozent |
 | Regler „Anteil für TidyFrame“ in Prozent | ✅ | steuert Threads und Batch-Größe, live änderbar |
-| Exakte Duplikate (BLAKE3) | ✅ | |
+| Stufen-Kaskade: grob und schnell zuerst, genauer nur bei Unklarheit | ✅ | siehe Architektur |
+| Exakte Duplikate (BLAKE3) | ✅ | Voll-Hash nur bei Treffern aus der Schnellprüfung |
 | Ähnliche Bilder (Perceptual Hash, einstellbare Schwelle) | ✅ | |
 | Defekte Dateien erkennen | ✅ | |
 | Trockenlauf, Journal, Rückgängig | ✅ | |

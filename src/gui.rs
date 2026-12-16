@@ -318,7 +318,10 @@ impl App {
                     let p = &self.progress;
                     let name = match p.step() {
                         Step::Scan => tr(self.lang, "Suchen", "Scanning"),
-                        Step::Analyze => tr(self.lang, "Analysieren", "Analyzing"),
+                        Step::Quick => tr(self.lang, "Stufe 1: Schnellprüfung", "Stage 1: quick check"),
+                        Step::Exact => tr(self.lang, "Stufe 2: Inhalt vergleichen", "Stage 2: compare content"),
+                        Step::Decode => tr(self.lang, "Stufe 3: Bilder grob prüfen", "Stage 3: coarse image check"),
+                        Step::Refine => tr(self.lang, "Stufe 4: unklare Fälle fein prüfen", "Stage 4: fine check of unclear cases"),
                         Step::Plan => tr(self.lang, "Planen", "Planning"),
                         Step::Move => tr(self.lang, "Verschieben", "Moving"),
                         _ => "",

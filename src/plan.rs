@@ -1,5 +1,6 @@
 use crate::config::Bucket;
-use crate::hashing::{hamming, Analysis};
+use crate::hashing::{hamming, hamming_fine, Analysis};
+use crate::log;
 use crate::scan::FileEntry;
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -18,13 +19,22 @@ pub struct Item<'a> {
     pub analysis: &'a Analysis,
 }
 
-/// Original = älteste Änderungszeit, dann kürzester Pfad, dann Pfad.
+/// Index des Originals in einer Gruppe: älteste Änderungszeit, dann kürzester Pfad, dann Pfad.
 fn better(a: &Item, b: &Item) -> bool {
-    (a.file.mtime, a.file.path.as_os_str().len(), &a.file.path)
-        < (b.file.mtime, b.file.path.as_os_str().len(), &b.file.path)
+    file_better(a.file, b.file)
 }
 
-pub fn build(items: &[Item], threshold: u32) -> Vec<PlannedMove> {
+pub fn file_better(a: &FileEntry, b: &FileEntry) -> bool {
+    (a.mtime, a.path.as_os_str().len(), &a.path) < (b.mtime, b.path.as_os_str().len(), &b.path)
+}
+
+/// Wählt das Original unter `idxs` (Indizes in `files`).
+pub fn best_index(files: &[FileEntry], idxs: &[usize]) -> usize {
+    *idxs.iter().reduce(|a, b| if file_better(&files[*b], &files[*a]) { b } else { a }).unwrap()
+}
+
+/// `fine` liefert für die übergebenen Item-Indizes den feinen Hash (Stufe 4), nur für unklare Paare.
+pub fn build(items: &[Item], threshold: u32, fine: &dyn Fn(&[usize]) -> Vec<Option<[u64; 4]>>) -> Vec<PlannedMove> {
     let mut moves = Vec::new();
     let mut taken = vec![false; items.len()];
 
@@ -39,8 +49,8 @@ pub fn build(items: &[Item], threshold: u32) -> Vec<PlannedMove> {
     // Exakte Duplikate nach Inhalt
     let mut groups: HashMap<&str, Vec<usize>> = HashMap::new();
     for (i, it) in items.iter().enumerate() {
-        if !taken[i] {
-            groups.entry(it.analysis.blake3.as_str()).or_default().push(i);
+        if let (false, Some(h)) = (taken[i], it.analysis.blake3.as_deref()) {
+            groups.entry(h).or_default().push(i);
         }
     }
     for idxs in groups.values().filter(|g| g.len() > 1) {
@@ -73,22 +83,63 @@ pub fn build(items: &[Item], threshold: u32) -> Vec<PlannedMove> {
         }
         r
     }
-    // Paarvergleich parallel über alle Kerne; Zusammenführen danach seriell.
+    // Stufe 3: grober Vergleich. Klare Fälle sofort entscheiden, unklare für Stufe 4 sammeln.
+    let sure = threshold / 2;
+    let maybe = (threshold * 2).min(64);
     let hashes: Vec<u64> = cand.iter().map(|&i| items[i].analysis.dhash.unwrap()).collect();
-    let edges: Vec<(usize, usize)> = (0..hashes.len())
+    let classified: Vec<(usize, usize, bool)> = (0..hashes.len())
         .into_par_iter()
         .flat_map_iter(|a| {
             let ha = hashes[a];
             let hs = &hashes;
-            ((a + 1)..hs.len()).filter(move |&b| hamming(ha, hs[b]) <= threshold).map(move |b| (a, b))
+            ((a + 1)..hs.len()).filter_map(move |b| {
+                let d = hamming(ha, hs[b]);
+                if d <= sure {
+                    Some((a, b, true))
+                } else if d <= maybe {
+                    Some((a, b, false))
+                } else {
+                    None
+                }
+            })
         })
         .collect();
-    for (a, b) in edges {
-        let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
+    let (sure_n, unsure): (Vec<_>, Vec<_>) = classified.iter().partition(|(_, _, s)| *s);
+    for (a, b, _) in &sure_n {
+        let (ra, rb) = (find(&mut parent, *a), find(&mut parent, *b));
         if ra != rb {
             parent[ra] = rb;
         }
     }
+    // Stufe 4: feiner Hash nur für Bilder in unklaren Paaren.
+    let mut need: Vec<usize> = unsure.iter().flat_map(|(a, b, _)| [*a, *b]).collect();
+    need.sort_unstable();
+    need.dedup();
+    let refined = unsure.len();
+    let mut accepted = 0;
+    if !need.is_empty() {
+        let item_idx: Vec<usize> = need.iter().map(|&n| cand[n]).collect();
+        let vals = fine(&item_idx);
+        let map: HashMap<usize, [u64; 4]> = need.iter().zip(vals).filter_map(|(n, v)| v.map(|v| (*n, v))).collect();
+        for (a, b, _) in &unsure {
+            if let (Some(fa), Some(fb)) = (map.get(a), map.get(b)) {
+                if hamming_fine(fa, fb) <= threshold * 4 {
+                    let (ra, rb) = (find(&mut parent, *a), find(&mut parent, *b));
+                    if ra != rb {
+                        parent[ra] = rb;
+                    }
+                    accepted += 1;
+                }
+            }
+        }
+    }
+    log::info(format!(
+        "Ähnlichkeit: {} Bilder verglichen · {} Paare sofort ähnlich (grob) · {} Paare unklar → fein geprüft, davon {} ähnlich",
+        cand.len(),
+        sure_n.len(),
+        refined,
+        accepted
+    ));
     let mut sim: HashMap<usize, Vec<usize>> = HashMap::new();
     for a in 0..cand.len() {
         let r = find(&mut parent, a);
@@ -117,7 +168,7 @@ mod tests {
     fn mk(name: &str, mtime: u64, hash: &str, d: Option<u64>, broken: bool) -> (FileEntry, Analysis) {
         (
             FileEntry { path: PathBuf::from(name), size: 1, mtime },
-            Analysis { size: 1, mtime, blake3: hash.into(), dhash: d, broken },
+            Analysis { size: 1, mtime, blake3: Some(hash.into()), dhash: d, broken, ..Default::default() },
         )
     }
 
@@ -131,12 +182,24 @@ mod tests {
             mk("x.jpg", 5, "h4", None, true),
         ];
         let items: Vec<Item> = v.iter().map(|(f, a)| Item { file: f, analysis: a }).collect();
-        let m = build(&items, 6);
+        let m = build(&items, 6, &|idx| vec![None; idx.len()]);
         let get = |n: &str| m.iter().find(|x| x.from == PathBuf::from(n)).map(|x| x.bucket);
         assert_eq!(get("a_copy.jpg"), Some(Bucket::Duplicates));
         assert_eq!(get("b.jpg"), Some(Bucket::Similar));
         assert_eq!(get("x.jpg"), Some(Bucket::Errors));
         assert_eq!(get("a.jpg"), None);
         assert_eq!(get("c.jpg"), None);
+    }
+
+    #[test]
+    fn unclear_pairs_use_fine_stage() {
+        // dHash-Abstand 8: über "sicher" (3), unter "vielleicht" (12) -> feine Prüfung entscheidet.
+        let v = vec![mk("p.jpg", 1, "h1", Some(0), false), mk("q.jpg", 2, "h2", Some(0xFF), false)];
+        let items: Vec<Item> = v.iter().map(|(f, a)| Item { file: f, analysis: a }).collect();
+        let close = build(&items, 6, &|idx| vec![Some([1, 0, 0, 0]); idx.len()]);
+        assert_eq!(close.len(), 1);
+        assert_eq!(close[0].bucket, Bucket::Similar);
+        let far = build(&items, 6, &|idx| idx.iter().map(|i| Some(if *i == 0 { [0u64; 4] } else { [u64::MAX; 4] })).collect());
+        assert!(far.is_empty());
     }
 }

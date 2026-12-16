@@ -1,12 +1,13 @@
 use crate::config::{Bucket, Config};
 use crate::execute;
-use crate::hashing::{analyze, Analysis, Cache};
+use crate::hashing::{self, Analysis, Cache, Decoded};
 use crate::log;
 use crate::plan::{self, Item, PlannedMove};
 use crate::resources::Budget;
 use crate::scan::{self, FileEntry};
 use anyhow::{bail, Result};
 use rayon::prelude::*;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -15,7 +16,14 @@ use std::time::Instant;
 pub enum Step {
     Idle,
     Scan,
-    Analyze,
+    /// Stufe 1: Größe und Teil-Hash (billig)
+    Quick,
+    /// Stufe 2: Voll-Hash nur bei Treffern
+    Exact,
+    /// Stufe 3: Bild dekodieren, grober Hash
+    Decode,
+    /// Stufe 4: unklare Paare fein prüfen
+    Refine,
     Plan,
     Move,
     Done,
@@ -83,6 +91,31 @@ impl Report {
     }
 }
 
+/// Führt `f` für jedes Element parallel aus (Kerne laut Regler, Speicher laut RAM-Limit).
+fn par<T: Sync, R: Send>(
+    pool: &rayon::ThreadPool,
+    items: &[T],
+    progress: &Progress,
+    budget: &Budget,
+    f: impl Fn(&T) -> R + Sync + Send,
+) -> Option<Vec<R>> {
+    let out: Vec<Option<R>> = pool.install(|| {
+        items
+            .par_iter()
+            .map(|x| {
+                if progress.cancel.load(Ordering::SeqCst) {
+                    return None;
+                }
+                let _permit = budget.acquire();
+                let r = f(x);
+                progress.done.fetch_add(1, Ordering::SeqCst);
+                Some(r)
+            })
+            .collect()
+    });
+    if progress.cancel.load(Ordering::SeqCst) { None } else { Some(out.into_iter().flatten().collect()) }
+}
+
 pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Report> {
     if !cfg.root.is_dir() {
         bail!("Ordner nicht gefunden: {}", cfg.root.display());
@@ -104,69 +137,156 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
     progress.begin(Step::Scan, 0);
     let files = scan::scan(&cfg.root);
     let cache = Cache::load(&cfg.root);
+    let mut an: Vec<Analysis> = files.iter().map(|f| cache.get(f).cloned().unwrap_or_else(|| Analysis::new(f))).collect();
     let cached = files.iter().filter(|f| cache.get(f).is_some()).count();
-    log::info(format!("Gefunden: {} Bilder, davon {} unverändert im Cache (werden nicht erneut gelesen)", files.len(), cached));
-
-    progress.begin(Step::Analyze, files.len());
+    log::info(format!("Gefunden: {} Bilder, davon {} schon im Cache (Stufen davon werden übersprungen)", files.len(), cached));
     let pool = rayon::ThreadPoolBuilder::new().num_threads(budget.cores()).build()?;
-    let results: Vec<Option<(FileEntry, Analysis)>> = pool.install(|| {
-        files
-            .par_iter()
-            .map(|f| {
-                if progress.cancel.load(Ordering::SeqCst) {
-                    return None;
-                }
-                let _permit = budget.acquire();
-                let a = match cache.get(f) {
-                    Some(a) => {
-                        log::debug(format!("Cache: {}", f.path.display()));
-                        a.clone()
-                    }
-                    None => {
-                        let _mem = budget.acquire_mem(f.size);
-                        let t = std::time::Instant::now();
-                        let a = analyze(f);
-                        log::debug(format!(
-                            "Analysiert: {} ({} KB, {} ms, blake3 {}…, dHash {})",
-                            f.path.display(),
-                            f.size / 1024,
-                            t.elapsed().as_millis(),
-                            a.blake3.chars().take(8).collect::<String>(),
-                            a.dhash.map(|h| format!("{h:016x}")).unwrap_or_else(|| "–".into())
-                        ));
-                        if a.broken {
-                            log::warn(format!("Defekt oder unlesbar: {}", f.path.display()));
-                        }
-                        a
-                    }
-                };
-                *progress.current.lock().unwrap() = f.path.display().to_string();
-                progress.done.fetch_add(1, Ordering::SeqCst);
-                Some((f.clone(), a))
-            })
-            .collect()
-    });
-    if progress.cancel.load(Ordering::SeqCst) {
-        // Teilergebnisse in den Cache, damit ein neuer Start fortsetzt.
-        let mut c = cache;
-        for (f, a) in results.iter().flatten() {
+
+    let save = |files: &[FileEntry], an: &[Analysis]| {
+        let mut c = Cache::default();
+        for (f, a) in files.iter().zip(an) {
             c.0.insert(f.path.to_string_lossy().to_string(), a.clone());
         }
         c.save(&cfg.root);
+    };
+    let cancelled = |files: &[FileEntry], an: &[Analysis]| -> Result<Report> {
+        save(files, an);
         log::warn("Abgebrochen; bisherige Ergebnisse im Cache gesichert, ein neuer Start setzt fort");
-        bail!("abgebrochen");
-    }
-    let results: Vec<(FileEntry, Analysis)> = results.into_iter().flatten().collect();
-    let mut c = cache;
-    for (f, a) in &results {
-        c.0.insert(f.path.to_string_lossy().to_string(), a.clone());
-    }
-    c.save(&cfg.root);
+        bail!("abgebrochen")
+    };
 
+    // Stufe 1: Größe + Teil-Hash (liest nur Anfang und Ende jeder Datei)
+    let todo: Vec<usize> = (0..files.len()).filter(|&i| an[i].partial.is_none()).collect();
+    progress.begin(Step::Quick, todo.len());
+    let Some(res) = par(&pool, &todo, progress, budget, |&i| hashing::partial_hash(&files[i].path, files[i].size)) else {
+        return cancelled(&files, &an);
+    };
+    for (&i, r) in todo.iter().zip(res) {
+        match r {
+            Some(h) => an[i].partial = Some(h),
+            None => {
+                an[i].broken = true;
+                log::warn(format!("Nicht lesbar: {}", files[i].path.display()));
+            }
+        }
+    }
+    let mut groups: HashMap<(u64, &str), Vec<usize>> = HashMap::new();
+    for i in 0..files.len() {
+        if let (false, Some(p)) = (an[i].broken, an[i].partial.as_deref()) {
+            groups.entry((files[i].size, p)).or_default().push(i);
+        }
+    }
+    let cand: Vec<usize> = groups.values().filter(|g| g.len() > 1).flatten().copied().filter(|&i| an[i].blake3.is_none()).collect();
+    log::info(format!(
+        "Stufe 1: {} Bilder ohne gleiche Größe/Teil-Hash sind sicher keine exakten Duplikate; {} Kandidaten für den Voll-Hash",
+        files.len() - groups.values().filter(|g| g.len() > 1).map(|g| g.len()).sum::<usize>(),
+        cand.len()
+    ));
+    drop(groups);
+
+    // Stufe 2: Voll-Hash nur für Kandidaten
+    progress.begin(Step::Exact, cand.len());
+    let Some(res) = par(&pool, &cand, progress, budget, |&i| {
+        let _m = budget.acquire_mem(files[i].size.min(1 << 20));
+        hashing::full_hash(&files[i].path)
+    }) else {
+        return cancelled(&files, &an);
+    };
+    for (&i, r) in cand.iter().zip(res) {
+        match r {
+            Some(h) => an[i].blake3 = Some(h),
+            None => an[i].broken = true,
+        }
+    }
+    let mut exact: HashMap<&str, Vec<usize>> = HashMap::new();
+    for i in 0..files.len() {
+        if let (false, Some(h)) = (an[i].broken, an[i].blake3.as_deref()) {
+            exact.entry(h).or_default().push(i);
+        }
+    }
+    // Bei exakten Kopien wird nur das Original dekodiert.
+    let mut skip = vec![false; files.len()];
+    let mut dup_groups: Vec<(usize, Vec<usize>)> = Vec::new();
+    for g in exact.values().filter(|g| g.len() > 1) {
+        let rep = plan::best_index(&files, g);
+        for &i in g {
+            if i != rep {
+                skip[i] = true;
+            }
+        }
+        dup_groups.push((rep, g.clone()));
+    }
+    log::info(format!(
+        "Stufe 2: {} exakte Gruppen, {} Kopien müssen nicht dekodiert werden",
+        dup_groups.len(),
+        skip.iter().filter(|s| **s).count()
+    ));
+    drop(exact);
+
+    // Stufe 3: Bild dekodieren, grober Hash (nur Originale und Einzelstücke)
+    let dec: Vec<usize> = (0..files.len())
+        .filter(|&i| !skip[i] && !an[i].broken && an[i].dhash.is_none() && !hashing::is_heif(&files[i].path))
+        .collect();
+    progress.begin(Step::Decode, dec.len());
+    let Some(res) = par(&pool, &dec, progress, budget, |&i| {
+        let _m = budget.acquire_mem(files[i].size);
+        let t = std::time::Instant::now();
+        let r = hashing::decode_coarse(&files[i].path);
+        log::debug(format!("Dekodiert: {} ({} KB, {} ms)", files[i].path.display(), files[i].size / 1024, t.elapsed().as_millis()));
+        r
+    }) else {
+        return cancelled(&files, &an);
+    };
+    for (&i, r) in dec.iter().zip(res) {
+        match r {
+            Decoded::Ok(h) => an[i].dhash = h,
+            Decoded::Broken => {
+                an[i].broken = true;
+                log::warn(format!("Defekt oder unlesbar: {}", files[i].path.display()));
+            }
+        }
+    }
+    // Ist das Original defekt, sind alle exakten Kopien ebenfalls defekt.
+    for (rep, g) in &dup_groups {
+        if an[*rep].broken {
+            for &i in g {
+                an[i].broken = true;
+            }
+        }
+    }
+    save(&files, &an);
+
+    // Plan inkl. Stufe 4 (feine Prüfung unklarer Paare)
     progress.begin(Step::Plan, 0);
-    let items: Vec<Item> = results.iter().map(|(f, a)| Item { file: f, analysis: a }).collect();
+    let fine_new: std::sync::Mutex<HashMap<usize, [u64; 4]>> = std::sync::Mutex::new(HashMap::new());
+    let items: Vec<Item> = files.iter().zip(&an).map(|(f, a)| Item { file: f, analysis: a }).collect();
+    let fine = |idx: &[usize]| -> Vec<Option<[u64; 4]>> {
+        let todo: Vec<usize> = idx.iter().copied().filter(|&i| an[i].fine.is_none()).collect();
+        progress.begin(Step::Refine, todo.len());
+        if let Some(res) = par(&pool, &todo, progress, budget, |&i| {
+            let _m = budget.acquire_mem(files[i].size);
+            hashing::decode_fine(&files[i].path)
+        }) {
+            let mut m = fine_new.lock().unwrap();
+            for (&i, r) in todo.iter().zip(res) {
+                if let Some(v) = r {
+                    m.insert(i, v);
+                }
+            }
+        }
+        let m = fine_new.lock().unwrap();
+        idx.iter().map(|i| an[*i].fine.or_else(|| m.get(i).copied())).collect()
+    };
     let plan_pool = rayon::ThreadPoolBuilder::new().num_threads(budget.threads()).build()?;
-    let moves = plan_pool.install(|| plan::build(&items, cfg.similar_threshold));
+    let moves = plan_pool.install(|| plan::build(&items, cfg.similar_threshold, &fine));
+    drop(items);
+    for (i, v) in fine_new.into_inner().unwrap() {
+        an[i].fine = Some(v);
+    }
+    save(&files, &an);
+    if progress.cancel.load(Ordering::SeqCst) {
+        return cancelled(&files, &an);
+    }
     for m in &moves {
         let why = match (m.bucket, &m.keep) {
             (Bucket::Duplicates, Some(k)) => format!("identischer Inhalt wie {}", k.display()),
