@@ -1362,8 +1362,10 @@ impl App {
                 return None;
             }
             *budget -= 1;
-            let tex = image::open(path).ok().map(|img| {
-                let t = img.thumbnail(240, 240).to_rgba8();
+            // hashing::load reads camera RAW files (NEF …) through their embedded preview;
+            // image::open could not, so every RAW showed only "…". Turned upright by EXIF.
+            let tex = crate::hashing::load(path).ok().map(|img| {
+                let t = crate::hashing::upright(img.thumbnail(240, 240), crate::hashing::orientation(path)).to_rgba8();
                 let size = [t.width() as usize, t.height() as usize];
                 ctx.load_texture(path.to_string_lossy(), egui::ColorImage::from_rgba_unmultiplied(size, t.as_raw()), Default::default())
             });
