@@ -64,7 +64,8 @@ impl App {
             dry_run: true,
             lang: Lang::En,
             threshold: 6,
-            by_class: false,
+            // Content groups are on by default; the switch turns them off.
+            by_class: true,
             limit: 75,
             ram_limit: 25,
             gpu_limit: 80,
@@ -526,8 +527,15 @@ impl eframe::App for App {
                     ui.label(egui::RichText::new(concat!("v", env!("CARGO_PKG_VERSION"))).color(theme::MUTED));
                     if app.running {
                         theme::pill(ui, theme::ACCENT, stage);
-                    } else if app.report.is_some() {
-                        theme::pill(ui, Color32::from_rgb(60, 190, 90), tr(l, "Fertig", "Done"));
+                    } else if let Some(rep) = &app.report {
+                        // Say clearly what is done and what is still open.
+                        if rep.dry_run && !rep.moves.is_empty() {
+                            theme::badge(ui, Color32::from_rgb(240, 190, 70), &format!("{} · {} {}", tr(l, "Analyse fertig – noch nichts verschoben", "Analysis done – nothing moved yet"), rep.moves.len(), tr(l, "bereit zum Sortieren", "ready to sort")));
+                        } else if rep.dry_run {
+                            theme::badge(ui, Color32::from_rgb(60, 190, 90), tr(l, "Analyse fertig – nichts zu sortieren", "Analysis done – nothing to sort"));
+                        } else {
+                            theme::badge(ui, Color32::from_rgb(60, 190, 90), &format!("✔ {} {} {}", tr(l, "Sortiert:", "Sorted:"), rep.applied, tr(l, "Dateien verschoben", "files moved")));
+                        }
                     } else {
                         theme::pill(ui, theme::MUTED, tr(l, "Bereit", "Ready"));
                     }
@@ -787,11 +795,11 @@ impl App {
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 ui.label(tr(l, "Ähnlichkeit (Abstand)", "Similarity (distance)"));
-                ui.add(egui::Slider::new(&mut self.threshold, 0..=16));
+                ui.add(egui::Slider::new(&mut self.threshold, 0..=12));
             });
-            // A clearly visible on/off switch (the plain checkbox was hard to see on the dark theme).
-            let on = if self.by_class { tr(l, "EIN", "ON") } else { tr(l, "AUS", "OFF") };
-            ui.toggle_value(&mut self.by_class, format!("{}  {on}", tr(l, "Nach Bildinhalt gruppieren (Gruppen werden selbst gefunden):", "Group by content (groups are found automatically):")))
+            // A clearly visible slide switch (the plain checkbox was hard to see on the dark theme).
+            ui.add_space(4.0);
+            theme::switch(ui, &mut self.by_class, tr(l, "Nach Bildinhalt gruppieren", "Group by content"), tr(l, "EIN", "ON"), tr(l, "AUS", "OFF"))
                 .on_hover_text(tr(l, "Ein lokales KI-Modell (CLIP) sieht sich jedes Bild an; ähnliche Inhalte werden zu Gruppen zusammengefasst und benannt. Nach der Analyse wählst du, welche Gruppen nach motive/<name> verschoben werden.", "A local AI model (CLIP) looks at every image; similar content is put into groups and named. After the analysis you choose which groups are moved into subjects/<name>."));
         });
         ui.add_space(10.0);
@@ -860,7 +868,7 @@ impl App {
         let Some(rep) = self.report.as_ref().filter(|r| r.by_class && !r.groups.is_empty()) else { return };
         let dry = rep.dry_run;
         let groups: Vec<(usize, f32, Vec<PathBuf>, String)> =
-            rep.groups.iter().map(|g| (g.files.len(), g.cohesion, g.files.iter().take(6).cloned().collect(), g.name.clone())).collect();
+            rep.groups.iter().map(|g| (g.files.len(), g.cohesion, g.files.iter().take(5).cloned().collect(), g.name.clone())).collect();
         if self.group_choice.len() != groups.len() {
             self.group_choice = groups.iter().map(|g| (true, g.3.clone())).collect();
         }
@@ -884,30 +892,42 @@ impl App {
                 });
                 ui.add_space(4.0);
             }
-            for (i, (n, cohesion, samples, name)) in groups.iter().enumerate() {
-                ui.horizontal(|ui| {
+            // Fixed columns: [folder] [tick + name] [count] [samples], so the rows line up.
+            egui::Grid::new("groups_grid").num_columns(4).spacing([12.0, 6.0]).min_col_width(0.0).show(ui, |ui| {
+                for (i, (n, cohesion, samples, name)) in groups.iter().enumerate() {
                     if dry {
-                        let c = &mut self.group_choice[i];
-                        ui.checkbox(&mut c.0, "");
-                        ui.add(egui::TextEdit::singleline(&mut c.1).desired_width(150.0));
-                    } else {
-                        ui.label(egui::RichText::new(name).strong());
-                    }
-                    ui.label(format!("{n} {}", tr(l, "Bilder", "images")))
-                        .on_hover_text(format!("{} {:.0} %", tr(l, "Sicherheit", "Confidence"), cohesion * 100.0));
-                    for p in samples {
-                        if let Some(t) = self.thumb(&ctx, p, &mut budget) {
-                            ui.add(egui::Image::new(&t).fit_to_exact_size(egui::vec2(52.0, 52.0)).corner_radius(4.0))
-                                .on_hover_text(p.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default());
-                        } else {
-                            ui.add_sized([52.0, 52.0], egui::Label::new("…"));
-                        }
-                    }
-                    if !dry && ui.small_button(tr(l, "Ordner öffnen", "Open folder")).clicked() {
+                        ui.label("");
+                    } else if theme::folder_button(ui, tr(l, "Ordner öffnen", "Open folder")).clicked() {
                         open = Some(name.clone());
                     }
-                });
-            }
+                    ui.horizontal(|ui| {
+                        ui.set_min_width(190.0);
+                        if dry {
+                            let c = &mut self.group_choice[i];
+                            ui.checkbox(&mut c.0, "");
+                            ui.add(egui::TextEdit::singleline(&mut c.1).desired_width(150.0));
+                        } else {
+                            ui.label(egui::RichText::new(name).strong());
+                        }
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.set_min_width(80.0);
+                        ui.label(format!("{n} {}", tr(l, "Bilder", "images")))
+                            .on_hover_text(format!("{} {:.0} %", tr(l, "Sicherheit", "Confidence"), cohesion * 100.0));
+                    });
+                    ui.horizontal(|ui| {
+                        for p in samples {
+                            if let Some(t) = self.thumb(&ctx, p, &mut budget) {
+                                ui.add(egui::Image::new(&t).fit_to_exact_size(egui::vec2(52.0, 52.0)).corner_radius(4.0))
+                                    .on_hover_text(p.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default());
+                            } else {
+                                ui.add_sized([52.0, 52.0], egui::Label::new("…"));
+                            }
+                        }
+                    });
+                    ui.end_row();
+                }
+            });
         });
         ui.add_space(10.0);
         if let (Some(g), Some(root)) = (open, self.folder.clone()) {
@@ -1181,7 +1201,7 @@ pub fn run(folder: Option<PathBuf>, autostart: bool, by_class: bool, lang: Lang)
             .with_icon(window_icon()),
         ..Default::default()
     };
-    eframe::run_native(concat!("TidyFrame ", env!("CARGO_PKG_VERSION")), opts, Box::new(move |cc| { crate::theme::apply(&cc.egui_ctx); Ok(Box::new({ let mut a = App::new(folder.clone()); a.autostart = autostart; a.by_class = by_class; a.lang = lang; a })) }))
+    eframe::run_native(concat!("TidyFrame ", env!("CARGO_PKG_VERSION")), opts, Box::new(move |cc| { crate::theme::apply(&cc.egui_ctx); Ok(Box::new({ let mut a = App::new(folder.clone()); a.autostart = autostart; a.by_class |= by_class; a.lang = lang; a })) }))
 }
 
 /// Window and taskbar icon (the same file that is embedded into the EXE).

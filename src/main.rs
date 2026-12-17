@@ -96,7 +96,7 @@ fn main() -> anyhow::Result<()> {
     let mut cfg = Config::new(root);
     cfg.dry_run = !a.apply;
     cfg.lang = Lang::parse(&a.lang);
-    cfg.similar_threshold = a.threshold;
+    cfg.similar_threshold = a.threshold.min(12);
     cfg.by_class = a.by_class;
     let budget = Budget::new(a.limit);
     println!("{}", tidyframe::tr!("Rechenkerne: {} von {} ({} %)", "Cores: {} of {} ({} %)", budget.threads(), budget.cores(), budget.percent()));

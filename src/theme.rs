@@ -61,6 +61,52 @@ pub fn primary_button(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Res
     )
 }
 
+/// Large on/off slide switch with a label and ON/OFF text; the whole row is clickable.
+pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str, on_text: &str, off_text: &str) -> egui::Response {
+    let resp = ui
+        .horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(52.0, 28.0), egui::Sense::hover());
+            let t = ui.ctx().animate_bool(ui.id().with("switch"), *on);
+            let track = if *on { ACCENT } else { Color32::from_rgb(70, 75, 86) };
+            ui.painter().rect_filled(rect, 14.0, track);
+            let x = egui::lerp(rect.left() + 14.0..=rect.right() - 14.0, t);
+            ui.painter().circle_filled(egui::pos2(x, rect.center().y), 11.0, Color32::WHITE);
+            ui.label(egui::RichText::new(label).strong().size(15.0));
+            let (txt, col) = if *on { (on_text, ACCENT) } else { (off_text, MUTED) };
+            ui.label(egui::RichText::new(txt).strong().size(15.0).color(col));
+        })
+        .response;
+    let resp = ui.interact(resp.rect, resp.id.with("click"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    if resp.clicked() {
+        *on = !*on;
+    }
+    resp
+}
+
+/// Status badge: a filled, coloured label that stands out (e.g. "Analysis done – nothing moved yet").
+pub fn badge(ui: &mut egui::Ui, color: Color32, text: &str) -> egui::Response {
+    egui::Frame::new()
+        .fill(color.gamma_multiply(0.18))
+        .stroke(egui::Stroke::new(1.0_f32, color))
+        .corner_radius(egui::CornerRadius::same(12))
+        .inner_margin(egui::Margin::symmetric(10, 3))
+        .show(ui, |ui| ui.label(egui::RichText::new(text).strong().color(color)))
+        .response
+}
+
+/// Small square button with a painted folder symbol.
+pub fn folder_button(ui: &mut egui::Ui, tip: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(30.0, 26.0), egui::Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip);
+    let col = if resp.hovered() { ACCENT } else { Color32::from_rgb(200, 170, 90) };
+    let p = ui.painter();
+    p.rect_filled(rect, 6.0, if resp.hovered() { Color32::from_rgb(52, 58, 68) } else { Color32::from_rgb(40, 44, 52) });
+    let c = rect.center();
+    p.rect_filled(egui::Rect::from_min_size(egui::pos2(c.x - 9.0, c.y - 7.0), egui::vec2(8.0, 4.0)), 1.5, col);
+    p.rect_filled(egui::Rect::from_min_size(egui::pos2(c.x - 9.0, c.y - 4.0), egui::vec2(18.0, 11.0)), 2.0, col);
+    resp
+}
+
 /// Status indicator: coloured dot with text.
 pub fn pill(ui: &mut egui::Ui, color: Color32, text: &str) {
     ui.horizontal(|ui| {
