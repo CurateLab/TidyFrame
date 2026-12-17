@@ -15,6 +15,7 @@ Offline-Foto-Sortierer in Rust. Findet Duplikate nach **Inhalt** (nie nach Namen
 - Exakte Duplikate (BLAKE3) → `_duplikate_2_delete` (sicher löschbar)
 - Ähnliche Bilder (Perceptual Hash) → `aehnlich_zum_pruefen` (selbst sichten)
 - Defekte Dateien → `fehler`
+- Auf Wunsch nach Motiv: Menschen, Tiere, Fahrzeuge, Essen → `motive/personen`, `motive/tiere`, `motive/fahrzeuge`, `motive/essen` (lokales KI-Modell YOLOX-S, offline; Bilder ohne klares Motiv bleiben liegen)
 - Zwei Schritte in der Oberfläche: Ordner wählen startet sofort die Analyse (verändert nichts), „Sortieren“ verschiebt dann in die Ordner. Dazu Journal, „Letzten Lauf rückgängig“, Cache (fortsetzbar)
 - Es wird nie gelöscht, nur verschoben, Größe bzw. Hash werden geprüft
 - GUI mit runden Gauges für CPU, RAM, GPU (jede Marke über Windows-Zähler) und Datenträger, je nach Last grün/gelb/rot; innen blau der Anteil von TidyFrame
@@ -22,7 +23,7 @@ Offline-Foto-Sortierer in Rust. Findet Duplikate nach **Inhalt** (nie nach Namen
 - Protokoll-Fenster: jede Entscheidung mit Grund, filterbar, kopier- und speicherbar; zusätzlich `.tidyframe/log.txt` im Ordner
 - Deutsch/Englisch (Oberfläche und Ordnernamen)
 
-Geplant für v0.2: Personenerkennung (YOLO), Themen per CLIP, HEIC, GPU über ONNX Runtime. Siehe [Fahrplan](docs/ROADMAP.md).
+Geplant für v0.2: Themen per CLIP, HEIC, GPU über ONNX Runtime (DirectML). Siehe [Fahrplan](docs/ROADMAP.md).
 
 ## Benutzung
 
@@ -31,6 +32,7 @@ tidyframe.exe                         # Oberfläche
 tidyframe.exe D:\Fotos                # Trockenlauf: zeigt nur, was passieren würde
 tidyframe.exe D:\Fotos --apply        # wirklich verschieben
 tidyframe.exe D:\Fotos --undo         # letzten Lauf rückgängig
+tidyframe.exe D:\Fotos --by-class     # zusätzlich Motive erkennen (Trockenlauf; mit --apply verschieben)
 tidyframe.exe D:\Fotos --limit 50 --lang de --threshold 6 --verbose   # Protokoll auf stderr
 tidyframe.exe D:\Fotos --gui --start  # Oberfläche öffnen und sofort Plan erstellen
 ```

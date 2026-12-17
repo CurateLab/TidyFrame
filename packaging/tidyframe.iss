@@ -74,6 +74,12 @@ Source: "..\target\release\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "tidyframe.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+; Motiv-Erkennung (nicht im Git, tools\fetch_model.ps1): YOLOX-S (Apache-2.0), ONNX Runtime (MIT)
+Source: "..\models\yolox_s.onnx"; DestDir: "{app}\models"; Flags: ignoreversion
+Source: "..\models\onnxruntime.dll"; DestDir: "{app}\models"; Flags: ignoreversion
+Source: "..\models\onnxruntime-LICENSE.txt"; DestDir: "{app}\models"; Flags: ignoreversion
+Source: "..\models\onnxruntime-ThirdPartyNotices.txt"; DestDir: "{app}\models"; Flags: ignoreversion
+Source: "..\models\README.md"; DestDir: "{app}\models"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; Parameters: "--gui"; IconFilename: "{app}\tidyframe.ico"

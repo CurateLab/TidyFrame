@@ -12,12 +12,18 @@ clap = { version = "4", features = ["derive"] }
 eframe = "0.31"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "bmp", "tiff", "webp"] }
 nvml-wrapper = "0.10"
+# ONNX Runtime wird zur Laufzeit geladen (models\onnxruntime.dll), fehlt sie, entfällt nur die Motiv-Stufe.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
 rayon = "1"
 rfd = "0.15"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sysinfo = "0.33"
 walkdir = "2"
+
+[features]
+# GPU-Inferenz über DirectML (alle Hersteller unter Windows); ohne: CPU.
+gpu = ["ort/directml"]
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_System_Performance"] }
