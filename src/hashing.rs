@@ -27,6 +27,9 @@ pub struct Analysis {
     pub fine: Option<[u64; 4]>,
     #[serde(default)]
     pub broken: bool,
+    /// Stufe 5: erkanntes Motiv (nur wenn nach Motiven sortiert wird).
+    #[serde(default)]
+    pub subject: Option<crate::classify::Subject>,
 }
 
 impl Analysis {

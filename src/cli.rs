@@ -68,6 +68,7 @@ fn step_name(s: Step) -> &'static str {
         Step::Decode => tr("Stufe 3: Bilder grob prüfen", "Stage 3: coarse image check"),
         Step::Refine => tr("Stufe 4: unklare Fälle fein prüfen", "Stage 4: fine check of unclear cases"),
         Step::Plan => tr("Planen", "Planning"),
+        Step::Classify => tr("Stufe 5: Motive erkennen", "Stage 5: detect subjects"),
         Step::Move => tr("Verschieben", "Moving"),
         Step::Done => tr("Fertig", "Done"),
     }

@@ -32,6 +32,9 @@ struct Args {
     /// Similarity: maximum distance 0-64 / Ähnlichkeit: maximaler Abstand
     #[arg(long, default_value_t = 6)]
     threshold: u32,
+    /// Detect subjects (people, animals, vehicles, food) and sort into subjects/… / Motive erkennen und nach motive/… sortieren
+    #[arg(long, alias = "classify")]
+    by_class: bool,
     /// Show debug log lines / Detail-Protokoll anzeigen
     #[arg(long)]
     verbose: bool,
@@ -65,6 +68,7 @@ fn main() -> anyhow::Result<()> {
     cfg.dry_run = !a.apply;
     cfg.lang = Lang::parse(&a.lang);
     cfg.similar_threshold = a.threshold;
+    cfg.by_class = a.by_class;
     let budget = Budget::new(a.limit);
     println!("{}", tidyframe::tr!("Rechenkerne: {} von {} ({} %)", "Cores: {} of {} ({} %)", budget.threads(), budget.cores(), budget.percent()));
     let progress = Arc::new(Progress::default());
@@ -84,7 +88,7 @@ fn main() -> anyhow::Result<()> {
     let rep = result?;
     eprintln!();
     println!("{}", tidyframe::tr!("Gefunden: {}", "Found: {}", rep.scanned));
-    for b in ALL_BUCKETS {
+    for b in ALL_BUCKETS.into_iter().filter(|b| cfg.by_class || !b.is_subject()) {
         println!("{}: {}", b.dir(cfg.lang), rep.count(b));
     }
     println!("{}", if rep.dry_run { tidyframe::tr!("Trockenlauf: nichts verschoben (mit --apply ausführen)", "Dry run: nothing moved (run with --apply)") } else { tidyframe::tr!("Verschoben: {}", "Moved: {}", rep.applied) });

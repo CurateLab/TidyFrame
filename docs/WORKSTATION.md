@@ -20,11 +20,12 @@ Stand: v0.1.0 (Windows x64). Dieses Dokument sagt, was dort zu tun und zu prüfe
 - **CPU-Regler**: Nutzt TidyFrame bei 100 % alle logischen Kerne? Bei mehr als 64 Kernen (Windows-Prozessorgruppen) ist das ungetestet.
 - **GPU-Anzeige**: Gezeigt wird bisher nur das erste NVIDIA-Gerät oder der Windows-Zähler (PDH). Mehrere GPUs sind ungetestet.
 - **RAM-Regler**: Wirkt auf die Menge gleichzeitig geladener Bilddaten.
+- **Motive** (`--by-class` oder Schalter „Nach Motiv sortieren“): Stimmt die Einteilung bei echten Fotos? Test mit 109 COCO-Bildern: 64 Menschen, 6 Tiere, 5 Fahrzeuge, 11 Essen, 23 ohne Motiv, ~19 Bilder/s auf 12 CPU-Kernen. Schwellen in `src/classify.rs` (`PERSON_MIN`, `OTHER_MIN`, `OTHER_MIN_AREA`).
 - **Tempo**: Bilder pro Sekunde (Anzeige im Fortschritt) auf großen echten Sammlungen messen; bisher nur ein synthetischer Satz mit 1666 Bildern (rund 4 s).
 
 ## Noch nicht enthalten (siehe docs/ROADMAP.md)
 
-HEIC-Dekodierung (iPhone-Fotos bleiben vorerst liegen), Personenerkennung (YOLO), Themen (CLIP), GPU-Inferenz über ONNX Runtime, Watch-Modus.
+HEIC-Dekodierung (iPhone-Fotos bleiben vorerst liegen, auch bei den Motiven), Themen (CLIP), GPU-Inferenz im Installer (DirectML-DLL), Watch-Modus.
 
 ## Dateien
 

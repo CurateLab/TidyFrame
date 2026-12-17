@@ -11,6 +11,7 @@ src/
   scan.rs        Dateien finden, Bildtypen erkennen
   hashing.rs     BLAKE3, Perceptual Hash (dHash), Cache
   plan.rs        Aus Analyse einen Verschiebeplan bauen
+  classify.rs    Motiv-Erkennung (YOLOX-S über ONNX Runtime), COCO → Gruppen
   execute.rs     Plan ausführen, Journal, Rückgängig
   pipeline.rs    Schritte, Fortschritt, Abbruch
   gui.rs         egui-Oberfläche
@@ -50,6 +51,7 @@ Jede Stufe entscheidet, was sie sicher entscheiden kann; nur der unklare Rest ge
 | 2 | Voll-Hash (BLAKE3) nur bei Treffern aus Stufe 1 | Datei lesen | exakte Duplikate; Kopien werden danach nicht mehr dekodiert |
 | 3 | Bild dekodieren, grober 64-Bit-Hash (nur Originale und Einzelstücke) | teuer | Abstand ≤ Schwelle/2: sicher ähnlich; > Schwelle×2: sicher verschieden |
 | 4 | Feiner 256-Bit-Hash nur für die unklaren Paare dazwischen | teuer, aber selten | Abstand ≤ Schwelle×4 Bit: ähnlich |
+| 5 | Motiv (nur mit `--by-class` bzw. Schalter in der GUI), nur Bilder, die sonst liegen blieben | teuer (KI), Ergebnis im Cache | Person ≥ 0,30 → Menschen; sonst beste Gruppe ≥ 0,45 und ≥ 2 % der Bildfläche; sonst bleibt es liegen |
 
 Ergebnisse jeder Stufe liegen im Cache; ein neuer Lauf überspringt, was schon bekannt ist.
 
@@ -61,5 +63,7 @@ Geplant nach demselben Muster (v0.2):
 
 ## ML (v0.2)
 
-ONNX Runtime über die `ort`-Crate; Modelle (YOLO, CLIP) liegen neben der EXE im Ordner `models/` und werden bei der Installation mitgeliefert. Execution Provider: CUDA, DirectML, sonst CPU.
+ONNX Runtime über die `ort`-Crate mit `load-dynamic`: `onnxruntime.dll` wird erst beim Start der Motiv-Stufe geladen, das Programm läuft auch ohne sie. Modell und DLL liegen neben der EXE in `models/`, kommen mit dem Installer und nie ins Git (`tools/fetch_model.ps1` lädt sie mit SHA-256-Prüfung). Grund für das dynamische Laden: die vorgebauten statischen Bibliotheken von `ort` verlangen ein neueres MSVC als 14.41.
+
+Motiv-Erkennung: YOLOX-S (Apache-2.0, nicht Ultralytics/AGPL), Eingang 640×640 Letterbox, Ausgabe 8400×85 mit Gitter-Dekodierung. Die 80 COCO-Klassen werden auf Menschen (person), Fahrzeuge (bicycle…boat), Tiere (bird…giraffe) und Essen (banana…cake) abgebildet, alles andere ist „ohne Motiv“. Pro Arbeiter eine Sitzung (ONNX Runtime braucht `&mut`), Zahl der Sitzungen und Kerne je Sitzung aus dem CPU-Regler; RAM-Regler und Abbrechen wirken wie bei den anderen Stufen. Mit `--features gpu` (DirectML-DLL nötig) eine Sitzung auf der GPU; der GPU-Regler setzt Pausen zwischen den Bildern (Tastverhältnis, live). Execution Provider: DirectML, sonst CPU; CUDA später.
 

@@ -16,6 +16,7 @@ pub struct App {
     dry_run: bool,
     lang: Lang,
     threshold: u32,
+    by_class: bool,
     limit: usize,
     ram_limit: usize,
     gpu_limit: usize,
@@ -44,6 +45,7 @@ impl App {
             dry_run: true,
             lang: Lang::En,
             threshold: 6,
+            by_class: false,
             limit: 75,
             ram_limit: 25,
             gpu_limit: 75,
@@ -72,6 +74,7 @@ impl App {
         cfg.dry_run = self.dry_run;
         cfg.lang = self.lang;
         cfg.similar_threshold = self.threshold;
+        cfg.by_class = self.by_class;
         let (budget, progress, result) = (self.budget.clone(), self.progress.clone(), self.result.clone());
         self.running = true;
         self.report = None;
@@ -179,6 +182,7 @@ fn stepper(ui: &mut egui::Ui, step: Step, l: Lang) {
         (Step::Decode, tr(l, "Bild", "Image")),
         (Step::Refine, tr(l, "Fein", "Fine")),
         (Step::Plan, tr(l, "Plan", "Plan")),
+        (Step::Classify, tr(l, "Motive", "Subjects")),
         (Step::Move, tr(l, "Verschieben", "Move")),
     ];
     let t = ui.input(|i| i.time) as f32;
@@ -357,6 +361,7 @@ impl eframe::App for App {
             Step::Decode => tr(l, "Stufe 3: Bilder grob prüfen", "Stage 3: coarse image check"),
             Step::Refine => tr(l, "Stufe 4: unklare Fälle fein prüfen", "Stage 4: fine check of unclear cases"),
             Step::Plan => tr(l, "Planen", "Planning"),
+            Step::Classify => tr(l, "Stufe 5: Motive erkennen", "Stage 5: detect subjects"),
             Step::Move => tr(l, "Verschieben", "Moving"),
             _ => tr(l, "Läuft", "Running"),
         };
@@ -485,6 +490,8 @@ impl App {
                 ui.label(tr(l, "Ähnlichkeit (Abstand)", "Similarity (distance)"));
                 ui.add(egui::Slider::new(&mut self.threshold, 0..=16));
             });
+            ui.checkbox(&mut self.by_class, tr(l, "Nach Motiv sortieren (Menschen, Tiere, Fahrzeuge, Essen)", "Sort by subject (people, animals, vehicles, food)"))
+                .on_hover_text(tr(l, "Erkennt Motive mit einem lokalen KI-Modell und plant die Bilder in motive/… ein. Dauert länger.", "Detects subjects with a local AI model and plans the images into subjects/…. Takes longer."));
         });
         ui.add_space(10.0);
         theme::card(ui, tr(l, "Leistung des PCs (blau innen: TidyFrame)", "PC performance (blue inner arc: TidyFrame)"), |ui| {
@@ -674,6 +681,13 @@ impl App {
                     (Some(Bucket::Errors), rep.count(Bucket::Errors) as f32, Color32::from_rgb(235, 90, 90), tr(l, "Defekt", "Broken"), tr(l, "nicht lesbar", "unreadable")),
                     (None, stay as f32, Color32::from_rgb(70, 200, 120), tr(l, "Bleiben", "Kept"), tr(l, "unverändert", "untouched")),
                 ];
+                let subject_tiles = [
+                    (Some(Bucket::People), rep.count(Bucket::People) as f32, Color32::from_rgb(230, 120, 170), tr(l, "Menschen", "People"), tr(l, "motive/personen", "subjects/people")),
+                    (Some(Bucket::Animals), rep.count(Bucket::Animals) as f32, Color32::from_rgb(200, 150, 90), tr(l, "Tiere", "Animals"), tr(l, "motive/tiere", "subjects/animals")),
+                    (Some(Bucket::Vehicles), rep.count(Bucket::Vehicles) as f32, Color32::from_rgb(150, 160, 230), tr(l, "Fahrzeuge", "Vehicles"), tr(l, "motive/fahrzeuge", "subjects/vehicles")),
+                    (Some(Bucket::Food), rep.count(Bucket::Food) as f32, Color32::from_rgb(120, 200, 200), tr(l, "Essen", "Food"), tr(l, "motive/essen", "subjects/food")),
+                ];
+                let tiles: Vec<_> = tiles.into_iter().chain(subject_tiles.into_iter().filter(|_| rep.by_class)).collect();
                 let tip = tr(l, "Klicken: Ordner im Explorer öffnen", "Click to open the folder in Explorer");
                 for row in tiles.chunks(per_row) {
                     ui.horizontal(|ui| {
@@ -694,6 +708,7 @@ impl App {
                             Bucket::Duplicates => "=",
                             Bucket::Similar => "≈",
                             Bucket::Errors => "!",
+                            _ => "→",
                         };
                         ui.monospace(format!("{tag} {}{}", m.from.display(), m.keep.as_ref().map(|k| format!("  ←  {}", k.display())).unwrap_or_default()));
                     }
@@ -708,7 +723,7 @@ impl App {
         if let (Some(b), Some(root)) = (open_bucket, self.folder.clone()) {
             // Zielordner der Kategorie (in der Sprache des Laufs oder der aktuellen), sonst der gewählte Ordner selbst.
             let target = match b {
-                Some(b) => [b.dir(Lang::De), b.dir(Lang::En)].iter().map(|d| root.join(d)).find(|p| p.is_dir()),
+                Some(b) => [b.rel(Lang::De), b.rel(Lang::En)].iter().map(|d| root.join(d)).find(|p| p.is_dir()),
                 None => Some(root.clone()),
             };
             match target {

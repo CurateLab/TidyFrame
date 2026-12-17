@@ -63,7 +63,7 @@ pub fn run(root: &Path, lang: Lang, moves: &[PlannedMove], mut on_step: impl FnM
     let mut done = Vec::new();
     for (i, m) in moves.iter().enumerate() {
         on_step(i, &m.from);
-        let dir = root.join(m.bucket.dir(lang));
+        let dir = root.join(m.bucket.rel(lang));
         fs::create_dir_all(&dir)?;
         let name = m.from.file_name().context("Dateiname fehlt")?;
         let to = free_name(&dir, name);

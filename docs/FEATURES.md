@@ -17,10 +17,10 @@ Status: ✅ in v0.1 · 🔜 geplant v0.2 · 💡 Idee
 | Trockenlauf, Journal, Rückgängig | ✅ | |
 | Hash-Cache, fortsetzbar | ✅ | `.tidyframe/` im Zielordner |
 | Deutsch/Englisch (Oberfläche und Ordnernamen) | ✅ | |
-| Personenerkennung (YOLO via ONNX Runtime) | 🔜 | Modell wird separat abgelegt, nicht im Repo |
+| Motive: Menschen, Tiere, Fahrzeuge, Essen (YOLOX-S via ONNX Runtime) | ✅ | `--by-class` / GUI-Schalter; Modell kommt mit dem Installer, nicht im Repo |
 | Themen per CLIP | 🔜 | lokal, offline |
 | HEIC-Dekodierung ohne Windows-Erweiterung | 🔜 | bis dahin nur Hash-Duplikate |
-| GPU-Inferenz (CUDA/DirectML) | 🔜 | CPU-Fallback |
+| GPU-Inferenz (DirectML, später CUDA) | 🔜 | Code da (`--features gpu`), DirectML-DLL noch nicht im Installer |
 | Überwachungsmodus | 💡 | |
 | Installer (Inno Setup) | 🔜 | |
 
@@ -31,5 +31,5 @@ Status: ✅ in v0.1 · 🔜 geplant v0.2 · 💡 Idee
 | Exakte Duplikate, sicher löschbar | `_duplikate_2_delete` | `_duplicates_2_delete` |
 | Ähnliche, selbst sichten | `aehnlich_zum_pruefen` | `similar_to_review` |
 | Defekt | `fehler` | `errors` |
-| Personen | `personen` | `people` |
+| Motive (auf Wunsch) | `motive/personen`, `motive/tiere`, `motive/fahrzeuge`, `motive/essen` | `subjects/people`, `subjects/animals`, `subjects/vehicles`, `subjects/food` |
 | Themen | `themen/<Name>` | `topics/<name>` |

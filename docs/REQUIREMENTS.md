@@ -46,7 +46,7 @@ Priorität: **M** = muss (v0.1), **S** = soll (v0.2), **K** = kann (später).
 | S-02 | Exakte Duplikate (Hash) → `_duplikate_2_delete` | M |
 | S-03 | Ähnliche Bilder (Perceptual Hash) → `aehnlich_zum_pruefen` | M |
 | S-04 | Defekte/unlesbare Dateien → `fehler` | M |
-| S-05 | Personenerkennung mit hoher Empfindlichkeit (YOLO; Ziel ~56/57 Recall, Fehlalarme sind ok) → `personen` | S |
+| S-05 | Personenerkennung mit hoher Empfindlichkeit (YOLO; Ziel ~56/57 Recall, Fehlalarme sind ok) → `motive/personen`; dazu Tiere, Fahrzeuge, Essen | S |
 | S-06 | Themensortierung lokal per CLIP in Themenordner | S |
 | S-07 | HEIC/HEIF lesbar ohne Windows-Erweiterung | S |
 | S-08 | Ordner-Konvention: `_2_delete` = sicher löschbar; `_zum_pruefen` = Nutzer sichtet selbst | M |

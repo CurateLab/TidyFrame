@@ -43,9 +43,16 @@ pub enum Bucket {
     Duplicates,
     Similar,
     Errors,
+    /// Motiv-Ordner (Stufe 5, nur auf Wunsch): `motive/<gruppe>`.
+    People,
+    Animals,
+    Vehicles,
+    Food,
 }
 
-pub const ALL_BUCKETS: [Bucket; 3] = [Bucket::Duplicates, Bucket::Similar, Bucket::Errors];
+pub const ALL_BUCKETS: [Bucket; 7] =
+    [Bucket::Duplicates, Bucket::Similar, Bucket::Errors, Bucket::People, Bucket::Animals, Bucket::Vehicles, Bucket::Food];
+
 
 impl Bucket {
     pub fn dir(self, lang: Lang) -> &'static str {
@@ -56,7 +63,22 @@ impl Bucket {
             (Bucket::Similar, Lang::En) => "similar_to_review",
             (Bucket::Errors, Lang::De) => "fehler",
             (Bucket::Errors, Lang::En) => "errors",
+            (Bucket::People, Lang::De) => "motive/personen",
+            (Bucket::People, Lang::En) => "subjects/people",
+            (Bucket::Animals, Lang::De) => "motive/tiere",
+            (Bucket::Animals, Lang::En) => "subjects/animals",
+            (Bucket::Vehicles, Lang::De) => "motive/fahrzeuge",
+            (Bucket::Vehicles, Lang::En) => "subjects/vehicles",
+            (Bucket::Food, Lang::De) => "motive/essen",
+            (Bucket::Food, Lang::En) => "subjects/food",
         }
+    }
+    /// Zielordner relativ zum sortierten Ordner, mit dem Pfadtrenner des Systems.
+    pub fn rel(self, lang: Lang) -> PathBuf {
+        self.dir(lang).split('/').collect()
+    }
+    pub fn is_subject(self) -> bool {
+        matches!(self, Bucket::People | Bucket::Animals | Bucket::Vehicles | Bucket::Food)
     }
 }
 
@@ -65,9 +87,9 @@ pub const STATE_DIR: &str = ".tidyframe";
 
 pub fn is_managed_dir(name: &str) -> bool {
     name == STATE_DIR
-        || ALL_BUCKETS
-            .iter()
-            .any(|b| b.dir(Lang::De) == name || b.dir(Lang::En) == name)
+        || ALL_BUCKETS.iter().any(|b| {
+            [Lang::De, Lang::En].iter().any(|&l| b.dir(l).split('/').next() == Some(name))
+        })
 }
 
 #[derive(Clone, Debug)]
@@ -77,6 +99,8 @@ pub struct Config {
     pub lang: Lang,
     /// Maximaler Hamming-Abstand (0..=64) für "ähnlich".
     pub similar_threshold: u32,
+    /// Stufe 5: Motive erkennen und in `motive/<gruppe>` einplanen (nur auf Wunsch).
+    pub by_class: bool,
 }
 
 impl Config {
@@ -86,6 +110,22 @@ impl Config {
             dry_run: true,
             lang: Lang::En,
             similar_threshold: 6,
+            by_class: false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn subject_dirs_are_managed() {
+        assert!(is_managed_dir("motive"));
+        assert!(is_managed_dir("subjects"));
+        assert!(is_managed_dir("fehler"));
+        assert!(!is_managed_dir("personen"));
+        assert_eq!(Bucket::People.rel(Lang::De), PathBuf::from("motive").join("personen"));
+        assert!(Bucket::Food.is_subject() && !Bucket::Errors.is_subject());
     }
 }

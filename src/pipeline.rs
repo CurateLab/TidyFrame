@@ -25,6 +25,8 @@ pub enum Step {
     /// Stufe 4: unklare Paare fein prüfen
     Refine,
     Plan,
+    /// Stufe 5: Motive erkennen (nur auf Wunsch)
+    Classify,
     Move,
     Done,
 }
@@ -83,6 +85,8 @@ pub struct Report {
     pub moves: Vec<PlannedMove>,
     pub applied: usize,
     pub dry_run: bool,
+    /// Motive wurden erkannt und eingeplant.
+    pub by_class: bool,
 }
 
 impl Report {
@@ -291,14 +295,22 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
     if progress.cancel.load(Ordering::SeqCst) {
         return cancelled(&files, &an);
     }
+    let mut moves = moves;
+    if cfg.by_class {
+        if !classify_stage(&pool, &files, &mut an, &mut moves, budget, progress)? {
+            return cancelled(&files, &an);
+        }
+        save(&files, &an);
+    }
     const SHOWN: usize = 25;
     for (n, m) in moves.iter().enumerate() {
         let why = match (m.bucket, &m.keep) {
             (Bucket::Duplicates, Some(k)) => crate::tr!("identischer Inhalt wie {}", "identical content to {}", k.display()),
             (Bucket::Similar, Some(k)) => crate::tr!("ähnlich zu {}", "similar to {}", k.display()),
+            (b, _) if b.is_subject() => crate::tr!("Motiv erkannt", "subject detected"),
             _ => crate::tr!("Datei defekt", "file is broken"),
         };
-        let line = format!("{} {} → {} ({why})", crate::tr!("Plan:", "Plan:"), m.from.display(), m.bucket.dir(cfg.lang));
+        let line = format!("{} {} → {} ({why})", crate::tr!("Plan:", "Plan:"), m.from.display(), m.bucket.rel(cfg.lang).display());
         if n < SHOWN {
             log::info(line);
         } else {
@@ -310,7 +322,7 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
     }
     log::info(crate::tr!("Plan fertig: {} Verschiebungen bei {} Bildern", "Plan ready: {} moves among {} images", moves.len(), files.len()));
 
-    let mut report = Report { scanned: files.len(), moves, applied: 0, dry_run: cfg.dry_run };
+    let mut report = Report { scanned: files.len(), moves, applied: 0, dry_run: cfg.dry_run, by_class: cfg.by_class };
     if !cfg.dry_run {
         progress.begin(Step::Move, report.moves.len());
         let applied = execute::run(&cfg.root, cfg.lang, &report.moves, |i, p| {
@@ -324,6 +336,117 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
     }
     progress.begin(Step::Done, 0);
     Ok(report)
+}
+
+/// Stufe 5: Motiv für die Bilder bestimmen, die sonst liegen blieben (Originale und Einzelstücke),
+/// und sie in `motive/<gruppe>` einplanen. `false` = abgebrochen.
+fn classify_stage(
+    pool: &rayon::ThreadPool,
+    files: &[FileEntry],
+    an: &mut [Analysis],
+    moves: &mut Vec<PlannedMove>,
+    budget: &Budget,
+    progress: &Progress,
+) -> Result<bool> {
+    use crate::classify::{self, Detector, Subject};
+    let moved: std::collections::HashSet<&std::path::Path> = moves.iter().map(|m| m.from.as_path()).collect();
+    let stays: Vec<usize> = (0..files.len()).filter(|&i| !an[i].broken && !moved.contains(files[i].path.as_path())).collect();
+    drop(moved);
+    let todo: Vec<usize> = stays.iter().copied().filter(|&i| an[i].subject.is_none() && !hashing::is_heif(&files[i].path)).collect();
+    if !todo.is_empty() {
+        let (Some(model), Some(_)) = (classify::find_model(), classify::find_runtime()) else {
+            log::warn(crate::tr!(
+                "Motive: Modell oder ONNX Runtime fehlt, Stufe übersprungen. Erwartet in: {} ({}, {}; der Installer liefert beides mit, sonst tools\\fetch_model.ps1)",
+                "Subjects: model or ONNX Runtime missing, stage skipped. Expected in: {} ({}, {}; the installer ships both, else run tools\\fetch_model.ps1)",
+                classify::models_hint().display(),
+                classify::MODEL_FILE,
+                classify::RUNTIME_FILE
+            ));
+            return Ok(true);
+        };
+        // Eine Sitzung pro Arbeiter (ONNX Runtime braucht &mut); mit GPU genügt eine.
+        let use_gpu = cfg!(feature = "gpu");
+        let n = if use_gpu { 1 } else { (budget.threads() / 4).clamp(1, 4) };
+        let intra = (budget.threads() / n).max(1);
+        let mut dets = Vec::with_capacity(n);
+        for _ in 0..n {
+            match Detector::new(&model, intra, use_gpu) {
+                Ok(d) => dets.push(d),
+                Err(e) => {
+                    log::warn(crate::tr!("Motive: Modell lässt sich nicht laden, Stufe übersprungen ({})", "Subjects: cannot load the model, stage skipped ({})", e));
+                    return Ok(true);
+                }
+            }
+        }
+        log::info(crate::tr!(
+            "Motive: {} Bilder werden geprüft ({} schon im Cache), Modell {} · {} Sitzung(en) × {} Kerne{}",
+            "Subjects: checking {} images ({} already cached), model {} · {} session(s) × {} cores{}",
+            todo.len(),
+            stays.len() - todo.len(),
+            model.display(),
+            n,
+            intra,
+            if dets.iter().any(|d| d.gpu) { crate::tr!(" · GPU-Anteil {} %", " · GPU share {} %", budget.gpu_percent()) } else { String::new() }
+        ));
+        let free = Mutex::new(dets);
+        progress.begin(Step::Classify, todo.len());
+        let Some(res) = par(pool, &todo, progress, budget, |&i| {
+            let _m = budget.acquire_mem(files[i].size.max(1 << 20));
+            *progress.current.lock().unwrap() = files[i].path.display().to_string();
+            let mut d = loop {
+                if let Some(d) = free.lock().unwrap().pop() {
+                    break d;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            };
+            let t = Instant::now();
+            let r = classify::classify_file(&mut d, &files[i].path);
+            // GPU-Regler: Pausen zwischen den Bildern begrenzen den Anteil (wirkt live).
+            if d.gpu {
+                let p = budget.gpu_percent().clamp(1, 100) as u32;
+                std::thread::sleep(t.elapsed() * (100 - p) / p);
+            }
+            free.lock().unwrap().push(d);
+            log::debug(crate::tr!("Motiv: {} → {:?} ({} ms)", "Subject: {} → {:?} ({} ms)", files[i].path.display(), r, t.elapsed().as_millis()));
+            r
+        }) else {
+            return Ok(false);
+        };
+        for (&i, r) in todo.iter().zip(res) {
+            an[i].subject = r;
+        }
+    }
+    let counts = plan_subjects(files, an, moves);
+    let c = |s| counts.get(&s).copied().unwrap_or(0);
+    log::info(crate::tr!(
+        "Motive: {} Menschen · {} Tiere · {} Fahrzeuge · {} Essen · {} ohne klares Motiv (bleiben liegen)",
+        "Subjects: {} people · {} animals · {} vehicles · {} food · {} without a clear subject (stay)",
+        c(Subject::People),
+        c(Subject::Animals),
+        c(Subject::Vehicles),
+        c(Subject::Food),
+        c(Subject::Other)
+    ));
+    Ok(true)
+}
+
+/// Plant Bilder mit erkanntem Motiv in `motive/<gruppe>` ein; nur solche, die sonst liegen blieben.
+/// Gibt die Zahl je Motiv zurück (auch `Other`).
+pub fn plan_subjects(files: &[FileEntry], an: &[Analysis], moves: &mut Vec<PlannedMove>) -> HashMap<crate::classify::Subject, usize> {
+    let moved: std::collections::HashSet<std::path::PathBuf> = moves.iter().map(|m| m.from.clone()).collect();
+    let mut counts = HashMap::new();
+    for (f, a) in files.iter().zip(an) {
+        let Some(s) = a.subject else { continue };
+        if a.broken || moved.contains(&f.path) {
+            continue;
+        }
+        *counts.entry(s).or_default() += 1;
+        if let Some(b) = s.bucket() {
+            moves.push(PlannedMove { from: f.path.clone(), bucket: b, keep: None });
+        }
+    }
+    moves.sort_by(|a, b| a.from.cmp(&b.from));
+    counts
 }
 
 #[cfg(test)]
@@ -358,5 +481,45 @@ mod tests {
         assert!(r.join("errors/kaputt.jpg").exists());
         assert_eq!(execute::undo_last(r).unwrap(), 2);
         assert!(r.join("kaputt.jpg").exists());
+    }
+
+    #[test]
+    fn subjects_only_for_images_that_stay() {
+        use crate::classify::Subject;
+        let f = |n: &str| FileEntry { path: n.into(), size: 1, mtime: 1 };
+        let a = |s: Option<Subject>, broken: bool| Analysis { subject: s, broken, ..Default::default() };
+        let files = [f("kind.jpg"), f("hund.jpg"), f("kopie.jpg"), f("baum.jpg"), f("kaputt.jpg"), f("neu.jpg")];
+        let an = [
+            a(Some(Subject::People), false),
+            a(Some(Subject::Animals), false),
+            a(Some(Subject::People), false), // schon als Kopie eingeplant
+            a(Some(Subject::Other), false),
+            a(Some(Subject::Food), true),
+            a(None, false), // nicht geprüft
+        ];
+        let mut moves = vec![PlannedMove { from: "kopie.jpg".into(), bucket: Bucket::Duplicates, keep: Some("kind.jpg".into()) }];
+        let counts = plan_subjects(&files, &an, &mut moves);
+        let get = |n: &str| moves.iter().filter(|m| m.from == std::path::Path::new(n)).map(|m| m.bucket).collect::<Vec<_>>();
+        assert_eq!(get("kind.jpg"), [Bucket::People]);
+        assert_eq!(get("hund.jpg"), [Bucket::Animals]);
+        assert_eq!(get("kopie.jpg"), [Bucket::Duplicates]);
+        assert!(get("baum.jpg").is_empty() && get("kaputt.jpg").is_empty() && get("neu.jpg").is_empty());
+        assert_eq!(counts[&Subject::People], 1);
+        assert_eq!(counts[&Subject::Other], 1);
+    }
+
+    #[test]
+    fn by_class_dry_run_moves_nothing() {
+        // Mit Modell (models/ im Projekt) läuft die echte Erkennung, ohne Modell wird die Stufe übersprungen.
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        png(&r.join("a.png"), 0);
+        png(&r.join("b.png"), 120);
+        let mut cfg = Config::new(r.to_path_buf());
+        cfg.by_class = true;
+        let rep = run(&cfg, &Budget::new(50), &Arc::new(Progress::default())).unwrap();
+        assert!(rep.by_class && rep.dry_run && rep.applied == 0);
+        assert!(r.join("a.png").exists() && r.join("b.png").exists());
+        assert!(!r.join("subjects").exists());
     }
 }
