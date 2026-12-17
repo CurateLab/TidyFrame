@@ -824,13 +824,14 @@ impl App {
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 ui.label(tr(l, "Ähnlichkeit (Abstand)", "Similarity (distance)"));
-                ui.add(egui::Slider::new(&mut self.threshold, 0..=12));
+                ui.add(egui::Slider::new(&mut self.threshold, 0..=12)).on_hover_text(tr(l, "Wie verschieden zwei Bilder sein dürfen, um als ähnlich zu gelten: 0 = nur fast identische (z. B. Serienbilder), 12 = auch deutlich verschiedene. Empfohlen: 4–6.", "How different two images may be and still count as similar: 0 = only near-identical (e.g. burst shots), 12 = also clearly different ones. Recommended: 4–6."));
             });
             // A clearly visible slide switch (the plain checkbox was hard to see on the dark theme).
             ui.add_space(4.0);
             theme::switch(ui, &mut self.by_class, tr(l, "Nach Bildinhalt gruppieren", "Group by content"), tr(l, "EIN", "ON"), tr(l, "AUS", "OFF"))
                 .on_hover_text(tr(l, "Ein lokales KI-Modell (CLIP) sieht sich jedes Bild an; ähnliche Inhalte werden zu Gruppen zusammengefasst und benannt. Nach der Analyse wählst du, welche Gruppen nach motive/<name> verschoben werden.", "A local AI model (CLIP) looks at every image; similar content is put into groups and named. After the analysis you choose which groups are moved into subjects/<name>."));
             if self.by_class {
+                ui.label(egui::RichText::new(tr(l, "Analysetiefe", "Analysis depth")).strong());
                 ui.horizontal(|ui| {
                     ui.label(tr(l, "Tempo", "Speed"));
                     ui.add(egui::Slider::new(&mut self.detail, 1..=3).show_value(false))
