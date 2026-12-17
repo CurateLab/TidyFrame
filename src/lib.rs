@@ -14,3 +14,4 @@ pub mod plan;
 pub mod resources;
 pub mod theme;
 pub mod scan;
+pub mod update;

@@ -42,6 +42,17 @@ pub struct App {
     flat_plan: Option<Vec<crate::flatten::FlatMove>>,
     /// Per found content group: accepted?, folder name (editable). Same order as `report.groups`.
     group_choice: Vec<(bool, String)>,
+    /// Answer of a running "check for updates" (only on request).
+    update_check: Arc<Mutex<Option<Result<crate::update::Check, String>>>>,
+    update_running: bool,
+    /// Release page of a newer version, shown as a button in the message card.
+    update_url: Option<String>,
+    /// Installer of the newer version ("Install now").
+    update_setup: Option<crate::update::Asset>,
+    /// Running download: bytes so far, and the result (checked setup file or error).
+    update_bytes: Arc<std::sync::atomic::AtomicU64>,
+    update_download: Arc<Mutex<Option<Result<PathBuf, String>>>>,
+    update_downloading: bool,
 }
 
 impl App {
@@ -74,6 +85,13 @@ impl App {
             thumbs: Default::default(),
             flat_plan: None,
             group_choice: Vec::new(),
+            update_check: Arc::new(Mutex::new(None)),
+            update_running: false,
+            update_url: None,
+            update_setup: None,
+            update_bytes: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            update_download: Arc::new(Mutex::new(None)),
+            update_downloading: false,
         }
     }
 
@@ -409,6 +427,7 @@ fn load_color(pct: f32) -> Color32 {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _f: &mut eframe::Frame) {
         crate::config::set_lang(self.lang);
+        self.poll_update_check(ctx);
         if self.last_sample.elapsed() > Duration::from_millis(1000) {
             self.stats = self.monitor.sample();
             let s = self.stats;
@@ -568,6 +587,98 @@ impl App {
         ui.selectable_value(&mut self.lang, Lang::En, "EN");
         ui.selectable_value(&mut self.lang, Lang::De, "DE");
         ui.checkbox(&mut self.show_log, tr(l, "Protokoll", "Log"));
+        let label = if self.update_running { tr(l, "Suche Updates …", "Checking …") } else { tr(l, "Nach Updates suchen", "Check for updates") };
+        if ui
+            .add_enabled(!self.update_running, egui::Button::new(label))
+            .on_hover_text(tr(
+                l,
+                "Fragt bei GitHub nach der neuesten Version. Nur auf Knopfdruck; es werden keine Bilder oder Daten übertragen.",
+                "Asks GitHub for the newest version. Only when clicked; no images or data are sent.",
+            ))
+            .clicked()
+        {
+            self.start_update_check(ui.ctx().clone());
+        }
+    }
+
+    fn start_update_check(&mut self, ctx: egui::Context) {
+        self.update_running = true;
+        let slot = self.update_check.clone();
+        log::info(crate::tr!("Suche nach Updates (GitHub) …", "Checking for updates (GitHub) …"));
+        std::thread::spawn(move || {
+            let r = crate::update::check();
+            *slot.lock().unwrap() = Some(r);
+            ctx.request_repaint();
+        });
+    }
+
+    fn start_update_download(&mut self, ctx: egui::Context) {
+        let Some(asset) = self.update_setup.clone() else { return };
+        self.update_downloading = true;
+        let (bytes, slot) = (self.update_bytes.clone(), self.update_download.clone());
+        log::info(crate::tr!("Lade {} …", "Downloading {} …", asset.url));
+        std::thread::spawn(move || {
+            let r = crate::update::download(&asset, &bytes);
+            *slot.lock().unwrap() = Some(r);
+            ctx.request_repaint();
+        });
+    }
+
+    /// Download finished: start the setup and quit, so it can replace the files.
+    fn poll_update_download(&mut self, ctx: &egui::Context) {
+        if !self.update_downloading {
+            return;
+        }
+        let Some(r) = self.update_download.lock().unwrap().take() else {
+            ctx.request_repaint_after(Duration::from_millis(200));
+            return;
+        };
+        self.update_downloading = false;
+        let l = self.lang;
+        match r.and_then(|setup| crate::update::install(&setup).map(|_| setup)) {
+            Ok(setup) => {
+                log::info(crate::tr!("Starte Installation {} und beende TidyFrame", "Starting the setup {} and closing TidyFrame", setup.display()));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Err(e) => {
+                self.message_ok = false;
+                self.message = format!("{} ({e})", tr(l, "Update fehlgeschlagen, es wurde nichts verändert.", "Update failed, nothing was changed."));
+                log::error(self.message.clone());
+            }
+        }
+    }
+
+    fn poll_update_check(&mut self, ctx: &egui::Context) {
+        self.poll_update_download(ctx);
+        if !self.update_running {
+            return;
+        }
+        let Some(r) = self.update_check.lock().unwrap().take() else {
+            ctx.request_repaint_after(Duration::from_millis(200));
+            return;
+        };
+        self.update_running = false;
+        let l = self.lang;
+        let mine = crate::update::current();
+        match r {
+            Ok(crate::update::Check::Newer { latest, url, setup }) => {
+                self.message_ok = true;
+                self.message = format!("{} {latest} ({} {mine}).", tr(l, "Neue Version verfügbar:", "New version available:"), tr(l, "installiert:", "installed:"));
+                self.update_url = Some(url);
+                self.update_setup = setup;
+            }
+            Ok(crate::update::Check::UpToDate { latest }) => {
+                self.message_ok = true;
+                self.message = format!("{} ({mine}; {} {latest}).", tr(l, "TidyFrame ist aktuell", "TidyFrame is up to date"), tr(l, "neueste Version:", "newest release:"));
+                self.update_url = None;
+            }
+            Err(e) => {
+                self.message_ok = false;
+                self.message = format!("{} ({e})", tr(l, "Update-Prüfung fehlgeschlagen. Keine Internetverbindung?", "Update check failed. No internet connection?"));
+                self.update_url = None;
+            }
+        }
+        log::info(self.message.clone());
     }
 
     fn controls(&mut self, ui: &mut egui::Ui) {
@@ -692,7 +803,7 @@ impl App {
                     log::info(crate::tr!("GPU-Anteil auf {} % gestellt", "GPU share set to {} %", self.gpu_limit));
                 }
             });
-            ui.label(egui::RichText::new(tr(l, "GPU-Anteil wirkt bei der KI-Analyse (v0.2)", "GPU share applies to AI analysis (v0.2)")).small().color(theme::MUTED));
+            ui.label(egui::RichText::new(tr(l, "GPU-Anteil wirkt bei der KI-Analyse (Inhaltsgruppen)", "GPU share applies to the AI analysis (content groups)")).small().color(theme::MUTED));
             ui.add_space(8.0);
             ui.label(egui::RichText::new(tr(l, "Verlauf der letzten 5 Minuten", "History of the last 5 minutes").to_uppercase()).small().color(theme::MUTED).strong());
             let h = (ui.available_height() - 92.0).max(110.0);
@@ -872,6 +983,29 @@ impl App {
             theme::card(ui, tr(l, "Meldung", "Message"), |ui| {
                 let color = if self.message_ok { theme::ACCENT } else { Color32::LIGHT_RED };
                 ui.colored_label(color, &self.message);
+                if let Some(url) = self.update_url.clone() {
+                    ui.horizontal(|ui| {
+                        if self.update_downloading {
+                            let size = self.update_setup.as_ref().map(|a| a.size).unwrap_or(0).max(1);
+                            let got = self.update_bytes.load(std::sync::atomic::Ordering::Relaxed);
+                            ui.add(egui::ProgressBar::new(got as f32 / size as f32).desired_width(220.0).text(format!("{} / {} MB", got >> 20, size >> 20)));
+                        } else if !self.running && self.update_setup.is_some() {
+                            let hint = tr(
+                                l,
+                                "Lädt den Installer, prüft die Prüfsumme, schließt TidyFrame, installiert in diesen Ordner und startet die neue Version.",
+                                "Downloads the installer, checks its checksum, closes TidyFrame, installs into this folder and starts the new version.",
+                            );
+                            if theme::primary_button(ui, true, tr(l, "Jetzt installieren", "Install now")).on_hover_text(hint).clicked() {
+                                self.start_update_download(ui.ctx().clone());
+                            }
+                        }
+                        if ui.button(tr(l, "Download-Seite öffnen", "Open the download page")).clicked() {
+                            if let Err(e) = open_in_explorer(std::path::Path::new(&url)) {
+                                log::error(format!("{url}: {e}"));
+                            }
+                        }
+                    });
+                }
             });
             ui.add_space(10.0);
         }
@@ -913,7 +1047,7 @@ impl App {
                     Some(Bucket::Subjects),
                     rep.count(Bucket::Subjects) as f32,
                     Color32::from_rgb(190, 140, 240),
-                    tr(l, "Inhaltsgruppen", "Content groups"),
+                    tr(l, "Gruppen", "Groups"),
                     tr(l, "motive/…", "subjects/…"),
                 )];
                 let tiles: Vec<_> = tiles.into_iter().chain(subject_tiles.into_iter().filter(|_| rep.by_class)).collect();
@@ -973,13 +1107,25 @@ impl App {
     }
 }
 
-pub fn run(folder: Option<PathBuf>, autostart: bool) -> eframe::Result<()> {
+/// Opens the window. `by_class` and `lang` come from the command line (`--by-class`, `--lang`).
+pub fn run(folder: Option<PathBuf>, autostart: bool, by_class: bool, lang: Lang) -> eframe::Result<()> {
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1000.0, 640.0])
             .with_min_inner_size([360.0, 480.0])
-            .with_drag_and_drop(true),
+            .with_drag_and_drop(true)
+            .with_icon(window_icon()),
         ..Default::default()
     };
-    eframe::run_native(concat!("TidyFrame ", env!("CARGO_PKG_VERSION")), opts, Box::new(move |cc| { crate::theme::apply(&cc.egui_ctx); Ok(Box::new({ let mut a = App::new(folder.clone()); a.autostart = autostart; a })) }))
+    eframe::run_native(concat!("TidyFrame ", env!("CARGO_PKG_VERSION")), opts, Box::new(move |cc| { crate::theme::apply(&cc.egui_ctx); Ok(Box::new({ let mut a = App::new(folder.clone()); a.autostart = autostart; a.by_class = by_class; a.lang = lang; a })) }))
+}
+
+/// Window and taskbar icon (the same file that is embedded into the EXE).
+fn window_icon() -> egui::IconData {
+    image::load_from_memory_with_format(include_bytes!("../packaging/tidyframe.ico"), image::ImageFormat::Ico)
+        .map(|i| {
+            let i = i.to_rgba8();
+            egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() }
+        })
+        .unwrap_or_default()
 }

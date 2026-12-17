@@ -3,7 +3,7 @@
 ; Build: tools\build_installer.bat
 
 #ifndef AppVersion
-  #define AppVersion "0.3.0"
+  #define AppVersion "0.3.1"
 #endif
 #define AppName "TidyFrame"
 #define AppExe "tidyframe.exe"
@@ -94,6 +94,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\{#AppExe}"; Parameters: "--gui"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+; Update started from TidyFrame ("Install now", silent): start the new version afterwards.
+Filename: "{app}\{#AppExe}"; Parameters: "--gui"; Flags: nowait; Check: WizardSilent
 
 [Code]
 const
