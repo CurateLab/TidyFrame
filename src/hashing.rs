@@ -27,9 +27,9 @@ pub struct Analysis {
     pub fine: Option<[u64; 4]>,
     #[serde(default)]
     pub broken: bool,
-    /// Stage 5: detected subject (only when sorting by subject).
+    /// Stage 5: content fingerprint (CLIP embedding, f16 base64), only when sorting by subject.
     #[serde(default)]
-    pub subject: Option<crate::classify::Subject>,
+    pub embed: Option<String>,
 }
 
 impl Analysis {

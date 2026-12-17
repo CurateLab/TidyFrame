@@ -40,6 +40,8 @@ pub struct App {
     thumbs: std::collections::HashMap<PathBuf, Option<egui::TextureHandle>>,
     /// Planned "flatten" moves waiting for confirmation.
     flat_plan: Option<Vec<crate::flatten::FlatMove>>,
+    /// Per found content group: accepted?, folder name (editable). Same order as `report.groups`.
+    group_choice: Vec<(bool, String)>,
 }
 
 impl App {
@@ -52,7 +54,7 @@ impl App {
             by_class: false,
             limit: 75,
             ram_limit: 25,
-            gpu_limit: 75,
+            gpu_limit: 80,
             show_log: true,
             autostart: false,
             log_level: Level::Info,
@@ -71,6 +73,7 @@ impl App {
             report_at: None,
             thumbs: Default::default(),
             flat_plan: None,
+            group_choice: Vec::new(),
         }
     }
 
@@ -91,6 +94,19 @@ impl App {
         cfg.lang = self.lang;
         cfg.similar_threshold = self.threshold;
         cfg.by_class = self.by_class;
+        // Sorting after an analysis: move exactly the groups the user accepted, under their names.
+        if !self.dry_run && self.by_class {
+            if let Some(rep) = self.report.as_ref().filter(|r| r.dry_run && r.by_class) {
+                cfg.groups = Some(
+                    rep.groups
+                        .iter()
+                        .zip(&self.group_choice)
+                        .filter(|(_, c)| c.0)
+                        .map(|(g, c)| (c.1.clone(), g.files.clone()))
+                        .collect(),
+                );
+            }
+        }
         let (budget, progress, result) = (self.budget.clone(), self.progress.clone(), self.result.clone());
         self.running = true;
         self.report = None;
@@ -230,7 +246,7 @@ fn timeline(ui: &mut egui::Ui, step: Step, frac: f32, by_class: bool, moving: bo
         (&[Step::Refine, Step::Plan], tr(l, "Fein + Plan", "Fine + plan")),
     ];
     if by_class {
-        stages.push((&[Step::Classify], tr(l, "Motive", "Subjects")));
+        stages.push((&[Step::Classify], tr(l, "Inhalt", "Content groups")));
     }
     if moving {
         stages.push((&[Step::Move], tr(l, "Verschieben", "Move")));
@@ -419,6 +435,9 @@ impl eframe::App for App {
             self.running = false;
             match r {
                 Ok(rep) => {
+                    if rep.dry_run {
+                        self.group_choice = rep.groups.iter().map(|g| (true, g.name.clone())).collect();
+                    }
                     self.report = Some(rep);
                     self.report_at = Some(Instant::now());
                 }
@@ -438,7 +457,7 @@ impl eframe::App for App {
             Step::Decode => tr(l, "Stufe 3: Bilder grob prüfen", "Stage 3: coarse image check"),
             Step::Refine => tr(l, "Stufe 4: unklare Fälle fein prüfen", "Stage 4: fine check of unclear cases"),
             Step::Plan => tr(l, "Planen", "Planning"),
-            Step::Classify => tr(l, "Stufe 5: Motive erkennen", "Stage 5: detect subjects"),
+            Step::Classify => tr(l, "Stufe 5: Bildinhalte erkennen", "Stage 5: look at the image content"),
             Step::Move => tr(l, "Verschieben", "Moving"),
             _ => tr(l, "Läuft", "Running"),
         };
@@ -525,8 +544,17 @@ impl App {
             }
         } else {
             // Two steps: first analysis (changes nothing), then sorting (moves into the folders).
-            let can_sort = self.report.as_ref().map(|r| r.dry_run && !r.moves.is_empty()).unwrap_or(false);
-            let n = self.report.as_ref().map(|r| r.moves.len()).unwrap_or(0);
+            // Count without the content groups the user did not accept.
+            let n = self
+                .report
+                .as_ref()
+                .map(|r| {
+                    let other = r.moves.iter().filter(|m| !m.bucket.is_subject()).count();
+                    let chosen: usize = r.groups.iter().zip(&self.group_choice).filter(|(_, c)| c.0).map(|(g, _)| g.files.len()).sum();
+                    other + chosen
+                })
+                .unwrap_or(0);
+            let can_sort = self.report.as_ref().map(|r| r.dry_run).unwrap_or(false) && n > 0;
             let sort_label = if can_sort { format!("{} ({n})", tr(l, "Sortieren", "Sort")) } else { tr(l, "Sortieren", "Sort").to_string() };
             if theme::primary_button(ui, can_sort, &sort_label).on_hover_text(tr(l, "Verschiebt die gefundenen Dateien in die Ordner. Es wird nichts gelöscht.", "Moves the findings into the folders. Nothing is deleted.")).clicked() {
                 self.dry_run = false;
@@ -616,8 +644,8 @@ impl App {
             });
             // A clearly visible on/off switch (the plain checkbox was hard to see on the dark theme).
             let on = if self.by_class { tr(l, "EIN", "ON") } else { tr(l, "AUS", "OFF") };
-            ui.toggle_value(&mut self.by_class, format!("{}  {on}", tr(l, "Nach Motiv sortieren (Menschen, Tiere, Fahrzeuge, Essen):", "Sort by subject (people, animals, vehicles, food):")))
-                .on_hover_text(tr(l, "Erkennt Motive mit einem lokalen KI-Modell und plant die Bilder in motive/… ein. Dauert länger.", "Detects subjects with a local AI model and plans the images into subjects/…. Takes longer."));
+            ui.toggle_value(&mut self.by_class, format!("{}  {on}", tr(l, "Nach Bildinhalt gruppieren (Gruppen werden selbst gefunden):", "Group by content (groups are found automatically):")))
+                .on_hover_text(tr(l, "Ein lokales KI-Modell (CLIP) sieht sich jedes Bild an; ähnliche Inhalte werden zu Gruppen zusammengefasst und benannt. Nach der Analyse wählst du, welche Gruppen nach motive/<name> verschoben werden.", "A local AI model (CLIP) looks at every image; similar content is put into groups and named. After the analysis you choose which groups are moved into subjects/<name>."));
         });
         ui.add_space(10.0);
         theme::card(ui, tr(l, "Leistung des PCs (blau innen: TidyFrame)", "PC performance (blue inner arc: TidyFrame)"), |ui| {
@@ -670,6 +698,80 @@ impl App {
             let h = (ui.available_height() - 92.0).max(110.0);
             big_chart(ui, &self.hist, ["CPU", "RAM", "GPU", tr(l, "Datenträger", "Disk")], l, h);
         });
+    }
+
+    /// Found content groups: after the analysis the user picks and names them; after sorting
+    /// each group's folder can be opened.
+    fn groups_card(&mut self, ui: &mut egui::Ui) {
+        let l = self.lang;
+        let Some(rep) = self.report.as_ref().filter(|r| r.by_class && !r.groups.is_empty()) else { return };
+        let dry = rep.dry_run;
+        let groups: Vec<(usize, f32, Vec<PathBuf>, String)> =
+            rep.groups.iter().map(|g| (g.files.len(), g.cohesion, g.files.iter().take(6).cloned().collect(), g.name.clone())).collect();
+        if self.group_choice.len() != groups.len() {
+            self.group_choice = groups.iter().map(|g| (true, g.3.clone())).collect();
+        }
+        let ctx = ui.ctx().clone();
+        let mut budget = 4usize;
+        let mut open: Option<String> = None;
+        theme::card(ui, tr(l, "Gefundene Gruppen", "Groups found"), |ui| {
+            if dry {
+                ui.label(tr(
+                    l,
+                    "TidyFrame hat diese Gruppen selbst gefunden. Hake an, welche übernommen werden, und ändere bei Bedarf den Namen. Nicht gewählte Bilder bleiben liegen.",
+                    "TidyFrame found these groups by itself. Tick the ones to keep and change the name if you like. Images of unticked groups stay where they are.",
+                ));
+                ui.horizontal(|ui| {
+                    if ui.small_button(tr(l, "Alle", "All")).clicked() {
+                        self.group_choice.iter_mut().for_each(|c| c.0 = true);
+                    }
+                    if ui.small_button(tr(l, "Keine", "None")).clicked() {
+                        self.group_choice.iter_mut().for_each(|c| c.0 = false);
+                    }
+                });
+                ui.add_space(4.0);
+            }
+            for (i, (n, cohesion, samples, name)) in groups.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    if dry {
+                        let c = &mut self.group_choice[i];
+                        ui.checkbox(&mut c.0, "");
+                        ui.add(egui::TextEdit::singleline(&mut c.1).desired_width(150.0));
+                    } else {
+                        ui.label(egui::RichText::new(name).strong());
+                    }
+                    ui.label(format!("{n} {}", tr(l, "Bilder", "images")))
+                        .on_hover_text(format!("{} {:.0} %", tr(l, "Sicherheit", "Confidence"), cohesion * 100.0));
+                    for p in samples {
+                        if let Some(t) = self.thumb(&ctx, p, &mut budget) {
+                            ui.add(egui::Image::new(&t).fit_to_exact_size(egui::vec2(52.0, 52.0)).corner_radius(4.0))
+                                .on_hover_text(p.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default());
+                        } else {
+                            ui.add_sized([52.0, 52.0], egui::Label::new("…"));
+                        }
+                    }
+                    if !dry && ui.small_button(tr(l, "Ordner öffnen", "Open folder")).clicked() {
+                        open = Some(name.clone());
+                    }
+                });
+            }
+        });
+        ui.add_space(10.0);
+        if let (Some(g), Some(root)) = (open, self.folder.clone()) {
+            let p = [Lang::De, Lang::En].iter().map(|&x| root.join(Bucket::Subjects.rel(x)).join(&g)).find(|p| p.is_dir());
+            match p {
+                Some(p) => {
+                    if let Err(e) = open_in_explorer(&p) {
+                        self.message_ok = false;
+                        self.message = format!("{}: {} ({e})", tr(l, "Ordner lässt sich nicht öffnen", "Cannot open the folder"), p.display());
+                    }
+                }
+                None => {
+                    self.message_ok = false;
+                    self.message = format!("{}: {g}", tr(l, "Ordner nicht gefunden", "Folder not found"));
+                }
+            }
+        }
     }
 
     fn thumb(&mut self, ctx: &egui::Context, path: &PathBuf, budget: &mut usize) -> Option<egui::TextureHandle> {
@@ -773,6 +875,7 @@ impl App {
             });
             ui.add_space(10.0);
         }
+        self.groups_card(ui);
         if let Some(rep) = &self.report {
             theme::card(ui, tr(l, "Ergebnis", "Result"), |ui| {
                 let stay = rep.scanned.saturating_sub(rep.moves.len());
@@ -806,12 +909,13 @@ impl App {
                     (Some(Bucket::Errors), rep.count(Bucket::Errors) as f32, Color32::from_rgb(235, 90, 90), tr(l, "Defekt", "Broken"), tr(l, "nicht lesbar", "unreadable")),
                     (None, stay as f32, Color32::from_rgb(70, 200, 120), tr(l, "Bleiben", "Kept"), tr(l, "unverändert", "untouched")),
                 ];
-                let subject_tiles = [
-                    (Some(Bucket::People), rep.count(Bucket::People) as f32, Color32::from_rgb(230, 120, 170), tr(l, "Menschen", "People"), tr(l, "motive/personen", "subjects/people")),
-                    (Some(Bucket::Animals), rep.count(Bucket::Animals) as f32, Color32::from_rgb(200, 150, 90), tr(l, "Tiere", "Animals"), tr(l, "motive/tiere", "subjects/animals")),
-                    (Some(Bucket::Vehicles), rep.count(Bucket::Vehicles) as f32, Color32::from_rgb(150, 160, 230), tr(l, "Fahrzeuge", "Vehicles"), tr(l, "motive/fahrzeuge", "subjects/vehicles")),
-                    (Some(Bucket::Food), rep.count(Bucket::Food) as f32, Color32::from_rgb(120, 200, 200), tr(l, "Essen", "Food"), tr(l, "motive/essen", "subjects/food")),
-                ];
+                let subject_tiles = [(
+                    Some(Bucket::Subjects),
+                    rep.count(Bucket::Subjects) as f32,
+                    Color32::from_rgb(190, 140, 240),
+                    tr(l, "Inhaltsgruppen", "Content groups"),
+                    tr(l, "motive/…", "subjects/…"),
+                )];
                 let tiles: Vec<_> = tiles.into_iter().chain(subject_tiles.into_iter().filter(|_| rep.by_class)).collect();
                 let tip = tr(l, "Klicken: Ordner im Explorer öffnen", "Click to open the folder in Explorer");
                 for row in tiles.chunks(per_row) {

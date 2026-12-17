@@ -15,16 +15,16 @@ Offline photo sorter written in Rust. Finds duplicates by **content** (never by 
 - Exact duplicates (BLAKE3) → `_duplicates_2_delete` (safe to delete)
 - Similar images (perceptual hash) → `similar_to_review` (review them yourself)
 - Broken files → `errors`
-- Optionally by subject: people, animals, vehicles, food → `subjects/people`, `subjects/animals`, `subjects/vehicles`, `subjects/food` (local AI model YOLOX-S, offline; images without a clear subject stay where they are)
+- Optionally by content → `subjects/<group>`: automatic content groups (local AI model CLIP ViT-B/32, offline): every image is compared with a built-in vocabulary bundled into topics such as documents, screens, food, electronics, people, children, animals, vehicles, nature, beach; a topic becomes a group only if enough photos match it surely. After the analysis you tick the groups to keep and can rename them; images without a sure group stay where they are
 - Two steps in the GUI: choose a folder (nothing starts by itself), “Analyze” shows what would happen without changing anything, “Sort” then moves the findings into the folders. Plus a journal, “Undo last run” and a cache (resumable)
 - “Move all to root”: pulls every photo and video out of all subfolders into the chosen folder and removes the empty subfolders, to sort again from scratch (other files and hidden folders stay; undo works)
 - Nothing is ever deleted, only moved; size or hash is verified
 - GUI with round gauges for CPU, RAM, GPU (any vendor via Windows counters) and disk, green/yellow/red depending on load; the inner blue part is TidyFrame's share
 - Slider “TidyFrame may use” for CPU (cores, live), RAM (limit for image data loaded at the same time) and GPU (applies to the AI analysis)
 - Log viewer: every decision with its reason, filterable, can be copied and saved; additionally `.tidyframe/log.txt` in the folder
-- English and German (UI and folder names). English is the default; use `--lang de` (or the language switch in the GUI) for German messages and the German folder names `_duplikate_2_delete`, `aehnlich_zum_pruefen`, `fehler`, `motive/personen`, `motive/tiere`, `motive/fahrzeuge`, `motive/essen`
+- English and German (UI and folder names). English is the default; use `--lang de` (or the language switch in the GUI) for German messages and the German folder names `_duplikate_2_delete`, `aehnlich_zum_pruefen`, `fehler`, `motive/<gruppe>` (e.g. `motive/dokumente`, `motive/essen`)
 
-Since 0.2.5 subject detection runs on the GPU (DirectML, any vendor; CPU fallback). Planned for v0.3: topics via CLIP, HEIC. See the [roadmap](docs/ROADMAP.md).
+Since 0.2.5 the AI stage runs on the GPU (DirectML, any vendor; CPU fallback), by default up to 80 %. Since 0.3.0 the groups are found from the image content (CLIP). Planned: HEIC. See the [roadmap](docs/ROADMAP.md).
 
 ## Usage
 
@@ -35,7 +35,7 @@ tidyframe.exe D:\Photos --apply       # really move
 tidyframe.exe D:\Photos --undo        # undo the last run
 tidyframe.exe D:\Photos --flatten     # dry run: move all photos/videos from subfolders back up
 tidyframe.exe D:\Photos --flatten --apply  # ... and remove the empty subfolders (undo works)
-tidyframe.exe D:\Photos --by-class    # also detect subjects (dry run; move with --apply)
+tidyframe.exe D:\Photos --by-class    # also find content groups (dry run; --apply moves all groups found)
 tidyframe.exe D:\Photos --limit 50 --lang de --threshold 6 --verbose   # log on stderr
 tidyframe.exe D:\Photos --gui --start # open the GUI and create the plan right away
 ```

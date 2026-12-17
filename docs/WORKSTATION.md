@@ -20,12 +20,12 @@ Status: v0.2.0 (Windows x64). This document lists what to do and what to check t
 - **CPU slider**: Does TidyFrame use all logical cores at 100 %? More than 64 cores (Windows processor groups) is untested.
 - **GPU display**: So far only the first NVIDIA device or the Windows counter (PDH) is shown. Multiple GPUs are untested.
 - **RAM slider**: Limits the amount of image data loaded at the same time.
-- **Subjects** (`--by-class` or the “Sort by subject” switch): Is the classification right for real photos? Test with 109 COCO images: 64 people, 6 animals, 5 vehicles, 11 food, 23 without subject, ~19 images/s on 12 CPU cores. Thresholds in `src/classify.rs` (`PERSON_MIN`, `OTHER_MIN`, `OTHER_MIN_AREA`).
+- **Content groups** (`--by-class` or the “Group by content” switch): Are the groups right for real photos? Test with 600 random iPhone photos: 14 groups (documents and screens clean, food mostly right), about half the images stay without a sure group, 16 s on a GTX 1060. Thresholds in `src/groups.rs` (`SURE`, `SERIES`), words and topics in `tools/clip/labels.tsv`.
 - **Speed**: Measure images per second (shown in the progress) on large real collections; so far only a synthetic set with 1666 images (about 4 s).
 
 ## Not included yet (see docs/ROADMAP.md)
 
-HEIC decoding (iPhone photos stay where they are for now, also for subjects), topics (CLIP), GPU inference in the installer (DirectML DLL), watch mode.
+HEIC decoding (iPhone photos stay where they are for now, also for content groups), watch mode.
 
 ## Files
 

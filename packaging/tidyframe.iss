@@ -3,7 +3,7 @@
 ; Build: tools\build_installer.bat
 
 #ifndef AppVersion
-  #define AppVersion "0.2.5"
+  #define AppVersion "0.3.0"
 #endif
 #define AppName "TidyFrame"
 #define AppExe "tidyframe.exe"
@@ -74,8 +74,8 @@ Source: "..\target\release\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "tidyframe.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
-; Subject detection (not in Git, tools\fetch_model.ps1): YOLOX-S (Apache-2.0), ONNX Runtime (MIT)
-Source: "..\models\yolox_s.onnx"; DestDir: "{app}\models"; Flags: ignoreversion
+; Content groups (not in Git, tools\fetch_model.ps1): CLIP ViT-B/32 image encoder (MIT), ONNX Runtime (MIT), DirectML (MIT)
+Source: "..\models\clip_vision.onnx"; DestDir: "{app}\models"; Flags: ignoreversion
 Source: "..\models\onnxruntime.dll"; DestDir: "{app}\models"; Flags: ignoreversion
 Source: "..\models\onnxruntime-LICENSE.txt"; DestDir: "{app}\models"; Flags: ignoreversion
 Source: "..\models\onnxruntime-ThirdPartyNotices.txt"; DestDir: "{app}\models"; Flags: ignoreversion

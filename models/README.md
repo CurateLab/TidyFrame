@@ -5,7 +5,7 @@ The files here are not in Git. `tools\fetch_model.ps1` downloads them and verifi
 
 | File | Purpose | Source | License | SHA-256 |
 |------|---------|--------|---------|---------|
-| `yolox_s.onnx` | Subjects (COCO-80 → people, animals, vehicles, food) | [YOLOX 0.1.1rc0](https://github.com/Megvii-BaseDetection/YOLOX/releases/tag/0.1.1rc0), Megvii | Apache-2.0 | `c5c2d13e…998063` |
+| `clip_vision.onnx` | Content fingerprint per image for the automatic groups (CLIP ViT-B/32 image encoder, fp16) | [Xenova/clip-vit-base-patch32](https://huggingface.co/Xenova/clip-vit-base-patch32) `onnx/vision_model_fp16.onnx` (rev. 6b7c5237), OpenAI CLIP | MIT | `35c4e0fb…5844efd` |
 | `onnxruntime.dll` | ONNX Runtime 1.24.4 with DirectML (GPU, falls back to CPU), loaded at runtime | NuGet [Microsoft.ML.OnnxRuntime.DirectML 1.24.4](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime.DirectML/1.24.4), Microsoft | MIT (`onnxruntime-LICENSE.txt`, `onnxruntime-ThirdPartyNotices.txt`) | `e7eedec6…97bff40` |
 | `DirectML.dll` | DirectML 1.15.4, GPU backend for any vendor | NuGet [Microsoft.AI.DirectML 1.15.4](https://www.nuget.org/packages/Microsoft.AI.DirectML/1.15.4), Microsoft | Microsoft redistributable (`DirectML-LICENSE.txt`, `DirectML-ThirdPartyNotices.txt`) | `9c9e6d82…4e92da1` |
 

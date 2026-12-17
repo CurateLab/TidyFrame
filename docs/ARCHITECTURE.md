@@ -11,7 +11,8 @@ src/
   scan.rs        Find files, detect image types
   hashing.rs     BLAKE3, perceptual hash (dHash), cache
   plan.rs        Build a move plan from the analysis
-  classify.rs    Subject detection (YOLOX-S via ONNX Runtime), COCO → groups
+  classify.rs    Content fingerprint per image (CLIP ViT-B/32 image encoder via ONNX Runtime)
+  groups.rs      Automatic content groups: topics from the built-in vocabulary, series via k-means
   execute.rs     Execute the plan, journal, undo
   pipeline.rs    Steps, progress, cancellation
   gui.rs         egui GUI
@@ -51,7 +52,7 @@ Each stage decides what it can decide with certainty; only the unclear rest goes
 | 2 | Full hash (BLAKE3) only for hits from stage 1 | read the file | Exact duplicates; copies are not decoded afterwards |
 | 3 | Decode the image, rough 64-bit hash (only originals and unique files) | expensive | Distance ≤ threshold/2: surely similar; > threshold×2: surely different |
 | 4 | Fine 256-bit hash only for the unclear pairs in between | expensive, but rare | Distance ≤ threshold×4 bits: similar |
-| 5 | Subject (only with `--by-class` or the switch in the GUI), only images that would otherwise stay | expensive (AI), result cached | Person ≥ 0.30 → people; otherwise best group ≥ 0.45 and ≥ 2 % of the image area; otherwise it stays |
+| 5 | Content groups (only with `--by-class` or the switch in the GUI), only images that would otherwise stay | expensive (AI), embedding cached | Topic probability ≥ 0.6 → that topic; unsure images: k-means, a uniform cluster (mean similarity ≥ 0.8) joins the topic of its centre; groups smaller than max(3, n/200) are dropped |
 
 Results of every stage are cached; a new run skips whatever is already known.
 
@@ -65,4 +66,4 @@ Planned along the same pattern (v0.3 and later):
 
 ONNX Runtime via the `ort` crate with `load-dynamic`: `onnxruntime.dll` is only loaded when the subject stage starts, and the program also runs without it. Model and DLL are placed next to the EXE in `models/`, ship with the installer and never go into Git (`tools/fetch_model.ps1` downloads them with SHA-256 verification). Reason for the dynamic loading: the prebuilt static libraries of `ort` require an MSVC newer than 14.41.
 
-Subject detection: YOLOX-S (Apache-2.0, not Ultralytics/AGPL), input 640×640 letterbox, output 8400×85 with grid decoding. The 80 COCO classes are mapped to people (person), vehicles (bicycle…boat), animals (bird…giraffe) and food (banana…cake); everything else is “no subject”. One session per worker (ONNX Runtime needs `&mut`), number of sessions and cores per session from the CPU slider; the RAM slider and cancellation work as in the other stages. With `--features gpu` (DirectML DLL required) one session on the GPU; the GPU slider inserts pauses between images (duty cycle, live). Execution provider: DirectML, otherwise CPU; CUDA later.
+Content groups: CLIP ViT-B/32 image encoder (OpenAI CLIP, MIT; fp16 ONNX export of Xenova/clip-vit-base-patch32), input 224×224 (shortest side, centre crop, CLIP normalisation, EXIF orientation applied), output a 512-dimensional vector that is cached as f16/base64. The vocabulary (`tools/clip/labels.tsv`, about 180 words in about 20 topics) is embedded as CLIP text vectors (`src/clip_labels.bin`, built by `tools/clip/make_labels.py`). Per image the word probabilities (softmax, scale 100) are summed per topic. Sessions: on the GPU (DirectML) three sessions while the CPU workers decode; on the CPU the cores are split. The GPU slider inserts pauses between images (duty cycle, live). The analysis lists the groups; in the GUI the user ticks and renames them, and “Sort” passes exactly those files (`Config::groups`), so sorting does not search again.
