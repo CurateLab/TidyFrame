@@ -1,77 +1,69 @@
 # TidyFrame
 
-Offline-Foto-Sortierer in Rust. Findet Duplikate nach **Inhalt** (nie nach Namen), ähnliche Bilder und defekte Dateien und sortiert sie in Unterordner. Alles lokal, ohne Cloud, ohne Python.
+Offline photo sorter written in Rust. Finds duplicates by **content** (never by name), similar images and broken files, and sorts them into subfolders. Everything runs locally, without cloud, without Python.
 
-![TidyFrame: Oberfläche mit Leistungsanzeige und Regler](docs/images/gui.png)
+![TidyFrame: GUI with load gauges and sliders](docs/images/gui.png)
 
-*Oberfläche mit Demo-Daten: PC-Auslastung in Prozent und Regler, wie viel TidyFrame davon nutzen darf. Breites Fenster: zwei Spalten.*
+*GUI with demo data: PC load in percent and sliders for how much of it TidyFrame may use. Wide window: two columns.*
 
-![Schmales Fenster: einspaltig](docs/images/gui-schmal.png)
+![Narrow window: single column](docs/images/gui-schmal.png)
 
-*Schmales Fenster: einspaltig, Balken und Regler nutzen die volle Breite.*
+*Narrow window: single column, bars and sliders use the full width.*
 
-## Funktionen (v0.1)
+## Features (v0.2)
 
-- Exakte Duplikate (BLAKE3) → `_duplikate_2_delete` (sicher löschbar)
-- Ähnliche Bilder (Perceptual Hash) → `aehnlich_zum_pruefen` (selbst sichten)
-- Defekte Dateien → `fehler`
-- Auf Wunsch nach Motiv: Menschen, Tiere, Fahrzeuge, Essen → `motive/personen`, `motive/tiere`, `motive/fahrzeuge`, `motive/essen` (lokales KI-Modell YOLOX-S, offline; Bilder ohne klares Motiv bleiben liegen)
-- Zwei Schritte in der Oberfläche: Ordner wählen startet sofort die Analyse (verändert nichts), „Sortieren“ verschiebt dann in die Ordner. Dazu Journal, „Letzten Lauf rückgängig“, Cache (fortsetzbar)
-- Es wird nie gelöscht, nur verschoben, Größe bzw. Hash werden geprüft
-- GUI mit runden Gauges für CPU, RAM, GPU (jede Marke über Windows-Zähler) und Datenträger, je nach Last grün/gelb/rot; innen blau der Anteil von TidyFrame
-- Regler „TidyFrame darf verwenden“ für CPU (Rechenkerne live), RAM (Limit für gleichzeitig geladene Bilddaten) und GPU (wirkt bei der KI-Analyse ab v0.2)
-- Protokoll-Fenster: jede Entscheidung mit Grund, filterbar, kopier- und speicherbar; zusätzlich `.tidyframe/log.txt` im Ordner
-- Deutsch/Englisch (Oberfläche und Ordnernamen)
+- Exact duplicates (BLAKE3) → `_duplicates_2_delete` (safe to delete)
+- Similar images (perceptual hash) → `similar_to_review` (review them yourself)
+- Broken files → `errors`
+- Optionally by subject: people, animals, vehicles, food → `subjects/people`, `subjects/animals`, `subjects/vehicles`, `subjects/food` (local AI model YOLOX-S, offline; images without a clear subject stay where they are)
+- Two steps in the GUI: choosing a folder starts the analysis at once (it changes nothing), “Sort” then moves the findings into the folders. Plus a journal, “Undo last run” and a cache (resumable)
+- Nothing is ever deleted, only moved; size or hash is verified
+- GUI with round gauges for CPU, RAM, GPU (any vendor via Windows counters) and disk, green/yellow/red depending on load; the inner blue part is TidyFrame's share
+- Slider “TidyFrame may use” for CPU (cores, live), RAM (limit for image data loaded at the same time) and GPU (applies to the AI analysis)
+- Log viewer: every decision with its reason, filterable, can be copied and saved; additionally `.tidyframe/log.txt` in the folder
+- English and German (UI and folder names). English is the default; use `--lang de` (or the language switch in the GUI) for German messages and the German folder names `_duplikate_2_delete`, `aehnlich_zum_pruefen`, `fehler`, `motive/personen`, `motive/tiere`, `motive/fahrzeuge`, `motive/essen`
 
-Geplant für v0.2: Themen per CLIP, HEIC, GPU über ONNX Runtime (DirectML). Siehe [Fahrplan](docs/ROADMAP.md).
+Planned for v0.3: topics via CLIP, HEIC, GPU via ONNX Runtime (DirectML) in the installer. See the [roadmap](docs/ROADMAP.md).
 
-## Benutzung
-
-```powershell
-tidyframe.exe                         # Oberfläche
-tidyframe.exe D:\Fotos                # Trockenlauf: zeigt nur, was passieren würde
-tidyframe.exe D:\Fotos --apply        # wirklich verschieben
-tidyframe.exe D:\Fotos --undo         # letzten Lauf rückgängig
-tidyframe.exe D:\Fotos --by-class     # zusätzlich Motive erkennen (Trockenlauf; mit --apply verschieben)
-tidyframe.exe D:\Fotos --limit 50 --lang de --threshold 6 --verbose   # Protokoll auf stderr
-tidyframe.exe D:\Fotos --gui --start  # Oberfläche öffnen und sofort Plan erstellen
-```
-
-In der Konsole zeigt TidyFrame ein Live-Dashboard (farbige Balken für CPU, RAM, GPU, Datenträger, Stufe, Fortschritt, Restzeit) und die wichtigsten Protokollzeilen.
-
-Ordner kann auch per Drag-and-Drop auf das Fenster gezogen werden.
-
-## English
-
-TidyFrame is an offline photo sorter written in Rust. It finds exact duplicates by content (never by name), similar images and broken files, and sorts them into subfolders (`_duplicates_2_delete`, `similar_to_review`, `errors`). Nothing is ever deleted, only moved; in the GUI choosing a folder starts the analysis at once (it changes nothing) and the “Sort” button then moves the findings; there is also a journal and an undo. The GUI and the console show live gauges for CPU, RAM, GPU and disk, a slider sets how much of the PC TidyFrame may use, and a log viewer explains every decision. Analysis works in stages: cheap checks first, exact checks only for unclear cases. English is the default; use `--lang de` (or the language switch in the GUI) for German folder names and messages.
+## Usage
 
 ```powershell
-tidyframe.exe D:\Photos                     # dry run
-tidyframe.exe D:\Photos --apply             # really move
-tidyframe.exe D:\Photos --undo               # undo the last run
+tidyframe.exe                         # GUI
+tidyframe.exe D:\Photos               # dry run: only shows what would happen
+tidyframe.exe D:\Photos --apply       # really move
+tidyframe.exe D:\Photos --undo        # undo the last run
+tidyframe.exe D:\Photos --by-class    # also detect subjects (dry run; move with --apply)
+tidyframe.exe D:\Photos --limit 50 --lang de --threshold 6 --verbose   # log on stderr
+tidyframe.exe D:\Photos --gui --start # open the GUI and create the plan right away
 ```
+
+In the console TidyFrame shows a live dashboard (colored bars for CPU, RAM, GPU, disk, stage, progress, time left) and the most important log lines.
+
+A folder can also be dragged and dropped onto the window.
+
+Analysis works in stages: cheap checks first, exact checks only for unclear cases (see [architecture](docs/ARCHITECTURE.md)).
 
 ## Installer
 
-Der Installer (Inno Setup, ohne Administratorrechte, Deutsch und Englisch) liegt im Release als `TidyFrame-Setup-<Version>.exe`. Selbst bauen: `tools\build_installer.bat` (braucht [Inno Setup 6](https://jrsoftware.org/isinfo.php) und Python mit Pillow für die Grafiken).
+The installer (Inno Setup, no administrator rights, English and German) is attached to the release as `TidyFrame-Setup-<version>.exe`. To build it yourself: `tools\build_installer.bat` (needs [Inno Setup 6](https://jrsoftware.org/isinfo.php) and Python with Pillow for the graphics).
 
-## Bauen
+## Building
 
-Rust-Toolchain und ein C-Linker nötig (MSVC Build Tools oder LLVM-MinGW mit Toolchain `stable-x86_64-pc-windows-gnullvm`).
+Requires the Rust toolchain and a C linker (MSVC Build Tools or LLVM-MinGW with the toolchain `stable-x86_64-pc-windows-gnullvm`).
 
 ```powershell
 cargo test
 cargo build --release
 ```
 
-## Dokumentation
+## Documentation
 
-[Anforderungen](docs/REQUIREMENTS.md) · [Funktionen](docs/FEATURES.md) · [Architektur](docs/ARCHITECTURE.md) · [Fahrplan](docs/ROADMAP.md)
+[Requirements](docs/REQUIREMENTS.md) · [Features](docs/FEATURES.md) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md)
 
-## Branch-Namen
+## Branch names
 
-Branches heißen `xxx/yyy` (klein, zweistufig, z. B. `feat/personen`). Geprüft vom lokalen Hook; einmalig `tools\git_hooks_einrichten.bat` ausführen.
+Branches are named `xxx/yyy` (lowercase, two levels, e.g. `feat/personen`). Checked by the local hook; run `tools\git_hooks_einrichten.bat` once.
 
-## Lizenz
+## License
 
 MIT

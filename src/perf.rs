@@ -1,4 +1,4 @@
-//! GPU- und Datenträger-Last über die Windows-Leistungsindikatoren (PDH), herstellerunabhängig.
+//! GPU and disk load via the Windows performance counters (PDH), vendor-independent.
 #[cfg(windows)]
 mod imp {
     use windows_sys::Win32::System::Performance::*;
@@ -31,7 +31,7 @@ mod imp {
             }
         }
 
-        /// (GPU %, Datenträger %); `None`, wenn nicht verfügbar.
+        /// (GPU %, disk %); `None` if not available.
         pub fn sample(&mut self) -> (Option<f32>, Option<f32>) {
             unsafe {
                 if PdhCollectQueryData(self.query) != 0 {
@@ -55,7 +55,7 @@ mod imp {
         unsafe fn gpu_total(&self) -> Option<f32> {
             let mut size: u32 = 0;
             let mut count: u32 = 0;
-            // Erster Aufruf liefert die nötige Puffergröße (PDH_MORE_DATA).
+            // The first call returns the required buffer size (PDH_MORE_DATA).
             PdhGetFormattedCounterArrayW(self.gpu, PDH_FMT_DOUBLE, &mut size, &mut count, std::ptr::null_mut());
             if size == 0 {
                 return None;
@@ -65,7 +65,7 @@ mod imp {
             if PdhGetFormattedCounterArrayW(self.gpu, PDH_FMT_DOUBLE, &mut size, &mut count, items) != 0 {
                 return None;
             }
-            // Je Engine-Typ summieren, der größte Wert zählt (wie im Task-Manager).
+            // Sum per engine type; the largest value counts (as in Task Manager).
             let mut per_type: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
             for i in 0..count as usize {
                 let it = &*items.add(i);

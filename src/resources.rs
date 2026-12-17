@@ -1,21 +1,21 @@
-//! Systemauslastung in Prozent und das Ressourcen-Budget (Regler).
+//! System load in percent and the resource budget (sliders).
 use crate::perf::Perf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use sysinfo::{Pid, ProcessesToUpdate, System};
 
-/// Anteil des PCs, den TidyFrame verwenden darf. Live änderbar.
+/// Share of the PC that TidyFrame may use. Can be changed live.
 #[derive(Clone)]
 pub struct Budget {
     percent: Arc<AtomicUsize>,
     active: Arc<AtomicUsize>,
     cores: usize,
-    /// Anteil am Arbeitsspeicher, den Bilddaten gleichzeitig belegen dürfen.
+    /// Share of RAM that image data may occupy at the same time.
     ram_percent: Arc<AtomicUsize>,
     ram_total: u64,
     ram_in_flight: Arc<AtomicU64>,
-    /// Anteil der GPU (wirkt bei der KI-Analyse ab v0.2).
+    /// Share of the GPU (applies to the AI analysis from v0.2).
     gpu_percent: Arc<AtomicUsize>,
 }
 
@@ -63,8 +63,8 @@ impl Budget {
     pub fn gpu_percent(&self) -> usize {
         self.gpu_percent.load(Ordering::SeqCst)
     }
-    /// Reserviert Arbeitsspeicher für eine Datei; blockiert, bis das RAM-Limit es zulässt.
-    /// Eine einzelne Datei darf immer laufen, auch wenn sie allein über dem Limit liegt.
+    /// Reserves RAM for a file; blocks until the RAM limit allows it.
+    /// A single file may always run, even if it alone exceeds the limit.
     pub fn acquire_mem(&self, bytes: u64) -> MemPermit {
         loop {
             let cur = self.ram_in_flight.load(Ordering::SeqCst);
@@ -91,11 +91,11 @@ impl Budget {
     pub fn cores(&self) -> usize {
         self.cores
     }
-    /// Erlaubte gleichzeitige Arbeiter (mindestens 1).
+    /// Allowed concurrent workers (at least 1).
     pub fn threads(&self) -> usize {
         ((self.cores * self.percent()) as f64 / 100.0).round().max(1.0) as usize
     }
-    /// Blockiert, bis ein Arbeitsplatz im Budget frei ist. Das Limit gilt live.
+    /// Blocks until a worker slot in the budget is free. The limit applies live.
     pub fn acquire(&self) -> Permit {
         loop {
             let cur = self.active.load(Ordering::SeqCst);
@@ -147,7 +147,7 @@ impl Monitor {
         }
     }
 
-    /// Mindestens ~200 ms Abstand zwischen zwei Aufrufen halten.
+    /// Keep at least ~200 ms between two calls.
     pub fn sample(&mut self) -> Stats {
         self.sys.refresh_cpu_usage();
         self.sys.refresh_memory();

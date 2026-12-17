@@ -1,69 +1,68 @@
-# Architektur
+# Architecture
 
-Ein Cargo-Projekt, Bibliothek (`src/lib.rs`) plus Binary (`src/main.rs`). Die Bibliothek enthält die ganze Logik und kennt keine GUI. CLI und GUI sind dünne Schichten.
+One Cargo project, a library (`src/lib.rs`) plus a binary (`src/main.rs`). The library contains all the logic and knows nothing about the GUI. CLI and GUI are thin layers.
 
 ```
 src/
-  main.rs        Einstieg: ohne Argument GUI, mit Ordner CLI
+  main.rs        Entry point: no argument → GUI, with a folder → CLI
   lib.rs
-  config.rs      Optionen, Sprache, Ordnernamen
-  resources.rs   Systemmonitor (CPU/RAM/GPU %) und Ressourcen-Budget (Regler)
-  scan.rs        Dateien finden, Bildtypen erkennen
-  hashing.rs     BLAKE3, Perceptual Hash (dHash), Cache
-  plan.rs        Aus Analyse einen Verschiebeplan bauen
-  classify.rs    Motiv-Erkennung (YOLOX-S über ONNX Runtime), COCO → Gruppen
-  execute.rs     Plan ausführen, Journal, Rückgängig
-  pipeline.rs    Schritte, Fortschritt, Abbruch
-  gui.rs         egui-Oberfläche
+  config.rs      Options, language, folder names
+  resources.rs   System monitor (CPU/RAM/GPU %) and resource budget (sliders)
+  scan.rs        Find files, detect image types
+  hashing.rs     BLAKE3, perceptual hash (dHash), cache
+  plan.rs        Build a move plan from the analysis
+  classify.rs    Subject detection (YOLOX-S via ONNX Runtime), COCO → groups
+  execute.rs     Execute the plan, journal, undo
+  pipeline.rs    Steps, progress, cancellation
+  gui.rs         egui GUI
 ```
 
-## Ablauf
+## Flow
 
-1. **Scan**: rekursiv Bilddateien, eigene Zielordner und `.tidyframe` ausgenommen.
-2. **Analyse** (parallel, Thread-Zahl aus dem Ressourcen-Budget):
-   - BLAKE3 über den Dateiinhalt (Cache nach Pfad+Größe+Änderungszeit).
-   - Bild dekodieren, verkleinert Perceptual Hash (dHash 64 Bit). Dekodierfehler → `fehler`.
-3. **Plan**: gleiche BLAKE3 → exakte Duplikate (ein Original bleibt, Rest → `_duplikate_2_delete`). Hamming-Abstand ≤ Schwelle → `aehnlich_zum_pruefen` (nur die Nicht-Originale).
-4. **Ausführen** (nicht im Trockenlauf): `rename` im selben Ordnerbaum (gleiches Laufwerk, Inhalt bleibt unverändert), Größe wird nach dem Verschieben geprüft, Journal-Zeile pro Verschiebung.
-5. **Rückgängig**: Journal rückwärts abspielen.
+1. **Scan**: image files recursively, excluding the own target folders and `.tidyframe`.
+2. **Analysis** (parallel, thread count from the resource budget):
+   - BLAKE3 over the file content (cached by path + size + modification time).
+   - Decode the image, perceptual hash on a downscaled copy (dHash 64 bit). Decoding errors → `errors` (German: `fehler`).
+3. **Plan**: same BLAKE3 → exact duplicates (one original stays, the rest → `_duplicates_2_delete`, German: `_duplikate_2_delete`). Hamming distance ≤ threshold → `similar_to_review` (German: `aehnlich_zum_pruefen`), only the non-originals.
+4. **Execute** (not in a dry run): `rename` within the same folder tree (same drive, content stays unchanged), size is verified after the move, one journal line per move.
+5. **Undo**: replay the journal backwards.
 
-## Ressourcen-Regler
+## Resource sliders
 
-Der Regler (1–100 %) ergibt ein `Budget`:
+The slider (1–100 %) yields a `Budget`:
 
-- Threads = `max(1, round(Kerne × Prozent))`, rayon-Pool, im Lauf per atomarem Wert nachstellbar (Worker prüfen vor jedem Datei-Batch, ob sie noch aktiv sein dürfen).
-- Batch-Größe skaliert mit dem RAM-Anteil.
-- GPU-Anteil (ab v0.2) begrenzt die Inferenz-Batchgröße.
+- Threads = `max(1, round(cores × percent))`, rayon pool, adjustable during a run via an atomic value (workers check before each file batch whether they may still be active).
+- Batch size scales with the RAM share.
+- GPU share (since v0.2) limits AI inference.
 
-Der Monitor (`sysinfo`, GPU via NVML wenn vorhanden) liefert jede Sekunde die Gesamtauslastung und den Anteil des eigenen Prozesses.
+The monitor (`sysinfo`, GPU via NVML if available) reports the total load and the share of the own process every second.
 
-## Abhängigkeiten (Lizenzen kompatibel mit MIT/Apache-2.0)
+## Dependencies (licenses compatible with MIT/Apache-2.0)
 
-`eframe/egui`, `rfd` (Dialog), `clap`, `walkdir`, `rayon`, `blake3`, `image`, `sysinfo`, `serde/serde_json`, `anyhow`, `nvml-wrapper` (optional zur Laufzeit). Czkawka: Lizenz noch zu prüfen; bisher werden nur Ideen übernommen (Hash-Stufen, dHash-Ähnlichkeit), kein Code.
+`eframe/egui`, `rfd` (dialog), `clap`, `walkdir`, `rayon`, `blake3`, `image`, `sysinfo`, `serde/serde_json`, `anyhow`, `nvml-wrapper` (optional at runtime). Czkawka: license still to be checked; so far only ideas are taken over (hash stages, dHash similarity), no code.
 
-## Stufen-Kaskade: erst grob und schnell, nur bei Unklarheit genauer
+## Stage cascade: rough and fast first, finer only when unclear
 
-Jede Stufe entscheidet, was sie sicher entscheiden kann; nur der unklare Rest geht in die nächste, teurere Stufe. Jede Stufe steht im Protokoll mit Zahlen.
+Each stage decides what it can decide with certainty; only the unclear rest goes to the next, more expensive stage. Each stage appears in the log with numbers.
 
-| Stufe | Prüfung | Kosten | Entscheidet |
-|-------|---------|--------|-------------|
-| 1 | Dateigröße + Hash von Anfang und Ende (128 KB) | sehr billig, kein Dekodieren | Einzelstücke sind sicher keine exakten Duplikate |
-| 2 | Voll-Hash (BLAKE3) nur bei Treffern aus Stufe 1 | Datei lesen | exakte Duplikate; Kopien werden danach nicht mehr dekodiert |
-| 3 | Bild dekodieren, grober 64-Bit-Hash (nur Originale und Einzelstücke) | teuer | Abstand ≤ Schwelle/2: sicher ähnlich; > Schwelle×2: sicher verschieden |
-| 4 | Feiner 256-Bit-Hash nur für die unklaren Paare dazwischen | teuer, aber selten | Abstand ≤ Schwelle×4 Bit: ähnlich |
-| 5 | Motiv (nur mit `--by-class` bzw. Schalter in der GUI), nur Bilder, die sonst liegen blieben | teuer (KI), Ergebnis im Cache | Person ≥ 0,30 → Menschen; sonst beste Gruppe ≥ 0,45 und ≥ 2 % der Bildfläche; sonst bleibt es liegen |
+| Stage | Check | Cost | Decides |
+|-------|-------|------|---------|
+| 1 | File size + hash of start and end (128 KB) | very cheap, no decoding | Unique files are certainly not exact duplicates |
+| 2 | Full hash (BLAKE3) only for hits from stage 1 | read the file | Exact duplicates; copies are not decoded afterwards |
+| 3 | Decode the image, rough 64-bit hash (only originals and unique files) | expensive | Distance ≤ threshold/2: surely similar; > threshold×2: surely different |
+| 4 | Fine 256-bit hash only for the unclear pairs in between | expensive, but rare | Distance ≤ threshold×4 bits: similar |
+| 5 | Subject (only with `--by-class` or the switch in the GUI), only images that would otherwise stay | expensive (AI), result cached | Person ≥ 0.30 → people; otherwise best group ≥ 0.45 and ≥ 2 % of the image area; otherwise it stays |
 
-Ergebnisse jeder Stufe liegen im Cache; ein neuer Lauf überspringt, was schon bekannt ist.
+Results of every stage are cached; a new run skips whatever is already known.
 
-Geplant nach demselben Muster (v0.2):
+Planned along the same pattern (v0.3 and later):
 
-- **Personen**: kleines YOLO-Modell mit niedriger Auflösung für alle Bilder. Eindeutig Person (hoher Wert) oder eindeutig keine (sehr niedriger Wert) wird sofort entschieden; nur der Graubereich geht an ein größeres Modell oder höhere Auflösung. So bleibt der hohe Recall, ohne alle Bilder teuer zu prüfen.
-- **Themen (CLIP)**: Bild-Vektor einmal berechnen; ist der Abstand zum besten Thema deutlich größer als zum zweitbesten, ist es entschieden, sonst feinere Prüfung mit größerer Auflösung oder Mehrfach-Ausschnitten.
-- **HEIC**: zuerst eingebettete Vorschau lesen (grob), volle Dekodierung nur bei Bedarf.
+- **People**: small YOLO model at low resolution for all images. Clearly a person (high score) or clearly none (very low score) is decided at once; only the grey zone goes to a larger model or a higher resolution. This keeps the high recall without checking all images expensively.
+- **Topics (CLIP)**: compute the image vector once; if the distance to the best topic is clearly larger than to the second best, it is decided, otherwise a finer check with higher resolution or multiple crops.
+- **HEIC**: read the embedded preview first (rough), full decoding only when needed.
 
 ## ML (v0.2)
 
-ONNX Runtime über die `ort`-Crate mit `load-dynamic`: `onnxruntime.dll` wird erst beim Start der Motiv-Stufe geladen, das Programm läuft auch ohne sie. Modell und DLL liegen neben der EXE in `models/`, kommen mit dem Installer und nie ins Git (`tools/fetch_model.ps1` lädt sie mit SHA-256-Prüfung). Grund für das dynamische Laden: die vorgebauten statischen Bibliotheken von `ort` verlangen ein neueres MSVC als 14.41.
+ONNX Runtime via the `ort` crate with `load-dynamic`: `onnxruntime.dll` is only loaded when the subject stage starts, and the program also runs without it. Model and DLL are placed next to the EXE in `models/`, ship with the installer and never go into Git (`tools/fetch_model.ps1` downloads them with SHA-256 verification). Reason for the dynamic loading: the prebuilt static libraries of `ort` require an MSVC newer than 14.41.
 
-Motiv-Erkennung: YOLOX-S (Apache-2.0, nicht Ultralytics/AGPL), Eingang 640×640 Letterbox, Ausgabe 8400×85 mit Gitter-Dekodierung. Die 80 COCO-Klassen werden auf Menschen (person), Fahrzeuge (bicycle…boat), Tiere (bird…giraffe) und Essen (banana…cake) abgebildet, alles andere ist „ohne Motiv“. Pro Arbeiter eine Sitzung (ONNX Runtime braucht `&mut`), Zahl der Sitzungen und Kerne je Sitzung aus dem CPU-Regler; RAM-Regler und Abbrechen wirken wie bei den anderen Stufen. Mit `--features gpu` (DirectML-DLL nötig) eine Sitzung auf der GPU; der GPU-Regler setzt Pausen zwischen den Bildern (Tastverhältnis, live). Execution Provider: DirectML, sonst CPU; CUDA später.
-
+Subject detection: YOLOX-S (Apache-2.0, not Ultralytics/AGPL), input 640×640 letterbox, output 8400×85 with grid decoding. The 80 COCO classes are mapped to people (person), vehicles (bicycle…boat), animals (bird…giraffe) and food (banana…cake); everything else is “no subject”. One session per worker (ONNX Runtime needs `&mut`), number of sessions and cores per session from the CPU slider; the RAM slider and cancellation work as in the other stages. With `--features gpu` (DirectML DLL required) one session on the GPU; the GPU slider inserts pauses between images (duty cycle, live). Execution provider: DirectML, otherwise CPU; CUDA later.

@@ -21,7 +21,7 @@ pub fn is_image(p: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Alle Bilddateien unterhalb von `root`; eigene Zielordner werden übersprungen.
+/// All image files below `root`; our own target folders are skipped.
 pub fn scan(root: &Path) -> Vec<FileEntry> {
     let mut out = Vec::new();
     let walker = WalkDir::new(root).into_iter().filter_entry(|e| {

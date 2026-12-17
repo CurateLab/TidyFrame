@@ -85,7 +85,7 @@ impl App {
         });
     }
 
-    /// Runder Messer; Farbe wechselt mit der Last (grün → gelb → rot). Innerer Bogen: Anteil von TidyFrame.
+    /// Round gauge; the colour changes with the load (green → yellow → red). Inner arc: TidyFrame's share.
     fn gauge(ui: &mut egui::Ui, label: &str, total: Option<f32>, own: Option<f32>, na: &str) {
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(108.0, 122.0), egui::Sense::hover());
         let painter = ui.painter_at(rect);
@@ -173,7 +173,7 @@ fn tr(l: Lang, de: &'static str, en: &'static str) -> &'static str {
 
 const HIST_LEN: usize = 300;
 
-/// Stufen-Band: erledigt (Haken), aktuell (pulsiert), offen.
+/// Stage strip: done (check mark), current (pulsing), pending.
 fn stepper(ui: &mut egui::Ui, step: Step, l: Lang) {
     let ord = |s: Step| s as usize;
     let chips = [
@@ -188,7 +188,7 @@ fn stepper(ui: &mut egui::Ui, step: Step, l: Lang) {
     let t = ui.input(|i| i.time) as f32;
     ui.horizontal_wrapped(|ui| {
         for (i, (s, name)) in chips.iter().enumerate() {
-            // Fein läuft innerhalb des Plans, beides gilt als „aktuell“, bis es weitergeht.
+            // The fine check runs inside the plan; both count as "current" until it moves on.
             let done = step == Step::Done || ord(step) > ord(*s) && !(step == Step::Refine && *s == Step::Plan);
             let active = step == *s || (step == Step::Refine && *s == Step::Refine);
             let (fill, text) = if done {
@@ -209,7 +209,7 @@ fn stepper(ui: &mut egui::Ui, step: Step, l: Lang) {
     ui.ctx().request_repaint_after(Duration::from_millis(60));
 }
 
-/// Kachel mit großer Zahl.
+/// Tile with a large number.
 fn stat_tile(ui: &mut egui::Ui, width: f32, value: f32, color: Color32, title: &str, hint: &str, tip: &str) -> egui::Response {
     let inner = egui::Frame::new()
         .fill(color.gamma_multiply(0.10))
@@ -219,7 +219,7 @@ fn stat_tile(ui: &mut egui::Ui, width: f32, value: f32, color: Color32, title: &
         .show(ui, |ui| {
             ui.set_width(width - 22.0);
             ui.scope(|ui| {
-                ui.set_max_width(width - 22.0 - 28.0); // rechts bleibt Platz für das Ordner-Symbol
+                ui.set_max_width(width - 22.0 - 28.0); // leave room on the right for the folder icon
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(format!("{:.0}", value)).monospace().size(22.0).strong().color(color));
                     ui.vertical(|ui| {
@@ -235,7 +235,7 @@ fn stat_tile(ui: &mut egui::Ui, width: f32, value: f32, color: Color32, title: &
     if resp.hovered() {
         ui.painter().rect_stroke(r, 10.0, Stroke::new(1.5_f32, color), egui::StrokeKind::Inside);
     }
-    // Ordner-Symbol rechts: zeigt, dass die Kachel anklickbar ist
+    // Folder icon on the right: shows that the tile is clickable
     let col = if resp.hovered() { color } else { color.gamma_multiply(0.7) };
     let c = Pos2::new(r.right() - 20.0, r.center().y);
     let pt = ui.painter();
@@ -246,9 +246,9 @@ fn stat_tile(ui: &mut egui::Ui, width: f32, value: f32, color: Color32, title: &
 
 const SERIES_COLORS: [Color32; 4] = [Color32::from_rgb(32, 201, 172), Color32::from_rgb(240, 170, 60), Color32::from_rgb(90, 160, 255), Color32::from_rgb(180, 120, 230)];
 
-/// Großes Verlaufsdiagramm (Kennlinien) mit Raster, Achse und Legende.
+/// Large history chart (line plot) with grid, axis and legend.
 fn big_chart(ui: &mut egui::Ui, hist: &[std::collections::VecDeque<f32>; 4], names: [&str; 4], l: Lang, height: f32) {
-    // Legende mit aktuellen Werten
+    // Legend with current values
     ui.horizontal_wrapped(|ui| {
         for i in 0..4 {
             let v = hist[i].back().copied().unwrap_or(0.0);
@@ -289,7 +289,7 @@ fn big_chart(ui: &mut egui::Ui, hist: &[std::collections::VecDeque<f32>; 4], nam
         }
         p.add(Shape::line(pts, Stroke::new(1.8_f32, SERIES_COLORS[si])));
     }
-    // Fadenkreuz mit Werten beim Darüberfahren
+    // Crosshair with values on hover
     if let Some(pos) = resp.hover_pos() {
         if plot.contains(pos) {
             p.line_segment([Pos2::new(pos.x, plot.top()), Pos2::new(pos.x, plot.bottom())], Stroke::new(1.0_f32, Color32::from_gray(120)));
@@ -366,7 +366,7 @@ impl eframe::App for App {
             _ => tr(l, "Läuft", "Running"),
         };
 
-        // Kopfzeile
+        // Header
         egui::TopBottomPanel::top("header")
             .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(16, 10)).stroke(Stroke::new(1.0_f32, theme::BORDER)))
             .show(ctx, |ui| {
@@ -391,7 +391,7 @@ impl eframe::App for App {
                 }
             });
 
-        // Statuszeile
+        // Status bar
         egui::TopBottomPanel::bottom("status")
             .exact_height(26.0)
             .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(16, 4)))
@@ -422,7 +422,7 @@ impl eframe::App for App {
         }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::same(16))).show(ctx, |ui| {
             if ui.available_width() >= 820.0 {
-                // Breit: zwei angedockte Spalten, jede scrollt für sich (keine Lücke links).
+                // Wide: two docked columns, each scrolls on its own (no gap on the left).
                 ui.columns(2, |cols| {
                     egui::ScrollArea::vertical().id_salt("col_left").auto_shrink([false, false]).show(&mut cols[0], |ui| self.controls(ui));
                     egui::ScrollArea::vertical().id_salt("col_right").auto_shrink([false, false]).show(&mut cols[1], |ui| self.results(ui));
@@ -446,7 +446,7 @@ impl App {
                 self.progress.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
             }
         } else {
-            // Zwei Schritte: erst Analyse (verändert nichts), dann Sortieren (verschiebt in die Ordner).
+            // Two steps: first analysis (changes nothing), then sorting (moves into the folders).
             let can_sort = self.report.as_ref().map(|r| r.dry_run && !r.moves.is_empty()).unwrap_or(false);
             let n = self.report.as_ref().map(|r| r.moves.len()).unwrap_or(0);
             let sort_label = if can_sort { format!("{} ({n})", tr(l, "Sortieren", "Sort")) } else { tr(l, "Sortieren", "Sort").to_string() };
@@ -563,7 +563,7 @@ impl App {
         self.thumbs.get(path).cloned().flatten()
     }
 
-    /// Bildvorschau: Original und Kopie bzw. ähnliches Bild nebeneinander.
+    /// Image preview: original and copy (or similar image) side by side.
     fn gallery(&mut self, ui: &mut egui::Ui) {
         let l = self.lang;
         let Some(rep) = &self.report else { return };
@@ -721,7 +721,7 @@ impl App {
             });
         }
         if let (Some(b), Some(root)) = (open_bucket, self.folder.clone()) {
-            // Zielordner der Kategorie (in der Sprache des Laufs oder der aktuellen), sonst der gewählte Ordner selbst.
+            // Target folder of the category (in the run's language or the current one), otherwise the chosen folder itself.
             let target = match b {
                 Some(b) => [b.rel(Lang::De), b.rel(Lang::En)].iter().map(|d| root.join(d)).find(|p| p.is_dir()),
                 None => Some(root.clone()),

@@ -56,7 +56,7 @@ fn main() -> anyhow::Result<()> {
         gui::run(a.folder, a.start).map_err(|e| anyhow::anyhow!("{e}"))?;
         return Ok(());
     }
-    // Ohne Terminal (Pipe/Skript) laufen Protokollzeilen direkt auf stderr, sonst zeigt sie das Dashboard.
+    // Without a terminal (pipe/script) log lines go straight to stderr; otherwise the dashboard shows them.
     tidyframe::config::set_lang(Lang::parse(&a.lang));
     tidyframe::log::set_stderr(!std::io::IsTerminal::is_terminal(&std::io::stderr()));
     let root = a.folder.unwrap();

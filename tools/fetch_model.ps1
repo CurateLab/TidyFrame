@@ -1,23 +1,23 @@
-# Holt alles fuer die Motiv-Erkennung nach models\ und prueft die SHA-256:
-#   yolox_s.onnx      Erkennungsmodell YOLOX-S (Megvii, Apache-2.0)
-#   onnxruntime.dll   ONNX Runtime 1.32.0 CPU (Microsoft, MIT) + Lizenztexte
-# Nichts davon liegt im Git; der Installer packt es mit. Aufruf: powershell -File tools\fetch_model.ps1
+# Fetches everything needed for subject detection into models\ and verifies the SHA-256:
+#   yolox_s.onnx      YOLOX-S detection model (Megvii, Apache-2.0)
+#   onnxruntime.dll   ONNX Runtime 1.32.0 CPU (Microsoft, MIT) + license texts
+# None of this is in Git; the installer bundles it. Usage: powershell -File tools\fetch_model.ps1
 $ErrorActionPreference = 'Stop'
 $dir = Join-Path $PSScriptRoot '..\models'
 New-Item -ItemType Directory -Force $dir | Out-Null
 
 function Get-Checked($url, $file, $sha) {
     if ((Test-Path $file) -and ((Get-FileHash $file -Algorithm SHA256).Hash -eq $sha)) {
-        Write-Host "Vorhanden: $file"
+        Write-Host "Present: $file"
         return
     }
     $tmp = "$file.part"
-    Write-Host "Lade $url"
+    Write-Host "Downloading $url"
     Invoke-WebRequest -Uri $url -OutFile $tmp -UseBasicParsing
     $got = (Get-FileHash $tmp -Algorithm SHA256).Hash
     if ($got -ne $sha) {
         Remove-Item $tmp
-        throw "SHA-256 stimmt nicht fuer $url : $got"
+        throw "SHA-256 mismatch for $url : $got"
     }
     Move-Item -Force $tmp $file
 }
@@ -38,6 +38,6 @@ if (-not ((Test-Path $dll) -and ((Get-FileHash $dll -Algorithm SHA256).Hash -eq 
     Copy-Item -Force (Join-Path $src 'LICENSE') (Join-Path $dir 'onnxruntime-LICENSE.txt')
     Copy-Item -Force (Join-Path $src 'ThirdPartyNotices.txt') (Join-Path $dir 'onnxruntime-ThirdPartyNotices.txt')
     Remove-Item -Recurse -Force $tmp, $zip
-    if ((Get-FileHash $dll -Algorithm SHA256).Hash -ne $dllSha) { throw "SHA-256 von onnxruntime.dll stimmt nicht" }
+    if ((Get-FileHash $dll -Algorithm SHA256).Hash -ne $dllSha) { throw "SHA-256 mismatch for onnxruntime.dll" }
 }
-Write-Host "Fertig: $dir"
+Write-Host "Done: $dir"

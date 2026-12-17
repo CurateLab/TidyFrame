@@ -1,33 +1,33 @@
-# Übergabe für den Test auf der Workstation
+# Handover for testing on the workstation
 
-Stand: v0.1.0 (Windows x64). Dieses Dokument sagt, was dort zu tun und zu prüfen ist.
+Status: v0.2.0 (Windows x64). This document lists what to do and what to check there.
 
-## Installieren oder bauen
+## Install or build
 
-- Fertig: `TidyFrame-Setup-0.1.0.exe` aus dem Release (ohne Administratorrechte) oder die ZIP mit `tidyframe.exe`.
-- Selbst bauen: Rust (stable) und ein Linker. Auf dem Entwicklungsrechner lief `stable-x86_64-pc-windows-gnullvm` mit LLVM-MinGW; mit den MSVC Build Tools geht auch `cargo build --release`. Der Installer entsteht mit `tools\build_installer.bat` (Inno Setup 6, Python mit Pillow für die Grafiken).
+- Ready-made: `TidyFrame-Setup-0.2.0.exe` from the release (no administrator rights) or the ZIP with `tidyframe.exe`.
+- Build it yourself: Rust (stable) and a linker. On the development machine `stable-x86_64-pc-windows-gnullvm` with LLVM-MinGW was used; `cargo build --release` also works with the MSVC Build Tools. The installer is built with `tools\build_installer.bat` (Inno Setup 6, Python with Pillow for the graphics).
 
-## Testablauf (nur mit Kopien, nie mit dem Original oder dem iPhone-Backup)
+## Test procedure (only with copies, never with the originals or the iPhone backup)
 
-1. Einen Ordner mit einigen tausend Fotos **kopieren**.
-2. `tidyframe.exe` starten, Kopie ins Fenster ziehen: Die Analyse startet sofort und verändert nichts.
-3. Ergebnis ansehen (Kacheln, Vorschau, Protokoll). „Sortieren“ verschiebt in `_duplicates_2_delete`, `similar_to_review`, `errors`. „Undo last run“ holt alles zurück.
-4. Konsole: `tidyframe.exe <Ordner> --verbose` zeigt dieselbe Auslastungsanzeige.
+1. **Copy** a folder with a few thousand photos.
+2. Start `tidyframe.exe` and drag the copy onto the window: the analysis starts at once and changes nothing.
+3. Look at the result (tiles, preview, log). “Sort” moves files into `_duplicates_2_delete`, `similar_to_review`, `errors`. “Undo last run” brings everything back.
+4. Console: `tidyframe.exe <folder> --verbose` shows the same load display.
 
-## Was auf der Workstation geprüft werden soll
+## What to check on the workstation
 
-- **Schwellen**: Stimmt die Aufteilung „sicher ähnlich / unklar / verschieden“ (`--threshold`, Standard 6)? Die Stufen sind in `docs/ARCHITECTURE.md` beschrieben.
-- **CPU-Regler**: Nutzt TidyFrame bei 100 % alle logischen Kerne? Bei mehr als 64 Kernen (Windows-Prozessorgruppen) ist das ungetestet.
-- **GPU-Anzeige**: Gezeigt wird bisher nur das erste NVIDIA-Gerät oder der Windows-Zähler (PDH). Mehrere GPUs sind ungetestet.
-- **RAM-Regler**: Wirkt auf die Menge gleichzeitig geladener Bilddaten.
-- **Motive** (`--by-class` oder Schalter „Nach Motiv sortieren“): Stimmt die Einteilung bei echten Fotos? Test mit 109 COCO-Bildern: 64 Menschen, 6 Tiere, 5 Fahrzeuge, 11 Essen, 23 ohne Motiv, ~19 Bilder/s auf 12 CPU-Kernen. Schwellen in `src/classify.rs` (`PERSON_MIN`, `OTHER_MIN`, `OTHER_MIN_AREA`).
-- **Tempo**: Bilder pro Sekunde (Anzeige im Fortschritt) auf großen echten Sammlungen messen; bisher nur ein synthetischer Satz mit 1666 Bildern (rund 4 s).
+- **Thresholds**: Is the split into “surely similar / unclear / different” right (`--threshold`, default 6)? The stages are described in `docs/ARCHITECTURE.md`.
+- **CPU slider**: Does TidyFrame use all logical cores at 100 %? More than 64 cores (Windows processor groups) is untested.
+- **GPU display**: So far only the first NVIDIA device or the Windows counter (PDH) is shown. Multiple GPUs are untested.
+- **RAM slider**: Limits the amount of image data loaded at the same time.
+- **Subjects** (`--by-class` or the “Sort by subject” switch): Is the classification right for real photos? Test with 109 COCO images: 64 people, 6 animals, 5 vehicles, 11 food, 23 without subject, ~19 images/s on 12 CPU cores. Thresholds in `src/classify.rs` (`PERSON_MIN`, `OTHER_MIN`, `OTHER_MIN_AREA`).
+- **Speed**: Measure images per second (shown in the progress) on large real collections; so far only a synthetic set with 1666 images (about 4 s).
 
-## Noch nicht enthalten (siehe docs/ROADMAP.md)
+## Not included yet (see docs/ROADMAP.md)
 
-HEIC-Dekodierung (iPhone-Fotos bleiben vorerst liegen, auch bei den Motiven), Themen (CLIP), GPU-Inferenz im Installer (DirectML-DLL), Watch-Modus.
+HEIC decoding (iPhone photos stay where they are for now, also for subjects), topics (CLIP), GPU inference in the installer (DirectML DLL), watch mode.
 
-## Dateien
+## Files
 
-- Protokoll: `<Ordner>\.tidyframe\log.txt`, Journal und Cache im selben Ordner `.tidyframe`.
-- Sprache: Englisch ist Standard, Deutsch über den DE-Schalter oder `--lang de`.
+- Log: `<folder>\.tidyframe\log.txt`, journal and cache in the same `.tidyframe` folder.
+- Language: English is the default, German via the DE switch or `--lang de`.

@@ -16,22 +16,22 @@ use std::time::Instant;
 pub enum Step {
     Idle,
     Scan,
-    /// Stufe 1: Größe und Teil-Hash (billig)
+    /// Stage 1: size and partial hash (cheap)
     Quick,
-    /// Stufe 2: Voll-Hash nur bei Treffern
+    /// Stage 2: full hash only for matches
     Exact,
-    /// Stufe 3: Bild dekodieren, grober Hash
+    /// Stage 3: decode image, coarse hash
     Decode,
-    /// Stufe 4: unklare Paare fein prüfen
+    /// Stage 4: fine check of unclear pairs
     Refine,
     Plan,
-    /// Stufe 5: Motive erkennen (nur auf Wunsch)
+    /// Stage 5: detect subjects (only on request)
     Classify,
     Move,
     Done,
 }
 
-/// Geteilter Fortschritt; GUI und CLI lesen ihn.
+/// Shared progress; GUI and CLI read it.
 pub struct Progress {
     pub step: Mutex<Step>,
     pub done: AtomicUsize,
@@ -85,7 +85,7 @@ pub struct Report {
     pub moves: Vec<PlannedMove>,
     pub applied: usize,
     pub dry_run: bool,
-    /// Motive wurden erkannt und eingeplant.
+    /// Subjects were detected and planned.
     pub by_class: bool,
 }
 
@@ -95,7 +95,7 @@ impl Report {
     }
 }
 
-/// Führt `f` für jedes Element parallel aus (Kerne laut Regler, Speicher laut RAM-Limit).
+/// Runs `f` for every element in parallel (cores per slider, memory per RAM limit).
 fn par<T: Sync, R: Send>(
     pool: &rayon::ThreadPool,
     items: &[T],
@@ -161,7 +161,7 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
         bail!(crate::tr!("abgebrochen", "cancelled"))
     };
 
-    // Stufe 1: Größe + Teil-Hash (liest nur Anfang und Ende jeder Datei)
+    // Stage 1: size + partial hash (reads only the start and end of each file)
     let todo: Vec<usize> = (0..files.len()).filter(|&i| an[i].partial.is_none()).collect();
     progress.begin(Step::Quick, todo.len());
     let Some(res) = par(&pool, &todo, progress, budget, |&i| hashing::partial_hash(&files[i].path, files[i].size)) else {
@@ -191,7 +191,7 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
     ));
     drop(groups);
 
-    // Stufe 2: Voll-Hash nur für Kandidaten
+    // Stage 2: full hash only for candidates
     progress.begin(Step::Exact, cand.len());
     let Some(res) = par(&pool, &cand, progress, budget, |&i| {
         let _m = budget.acquire_mem(files[i].size.min(1 << 20));
@@ -211,7 +211,7 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
             exact.entry(h).or_default().push(i);
         }
     }
-    // Bei exakten Kopien wird nur das Original dekodiert.
+    // For exact copies only the original is decoded.
     let mut skip = vec![false; files.len()];
     let mut dup_groups: Vec<(usize, Vec<usize>)> = Vec::new();
     for g in exact.values().filter(|g| g.len() > 1) {
@@ -231,7 +231,7 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
     ));
     drop(exact);
 
-    // Stufe 3: Bild dekodieren, grober Hash (nur Originale und Einzelstücke)
+    // Stage 3: decode image, coarse hash (only originals and unique images)
     let dec: Vec<usize> = (0..files.len())
         .filter(|&i| !skip[i] && !an[i].broken && an[i].dhash.is_none() && !hashing::is_heif(&files[i].path))
         .collect();
@@ -254,7 +254,7 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
             }
         }
     }
-    // Ist das Original defekt, sind alle exakten Kopien ebenfalls defekt.
+    // If the original is broken, all its exact copies are broken too.
     for (rep, g) in &dup_groups {
         if an[*rep].broken {
             for &i in g {
@@ -264,7 +264,7 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
     }
     save(&files, &an);
 
-    // Plan inkl. Stufe 4 (feine Prüfung unklarer Paare)
+    // Plan incl. stage 4 (fine check of unclear pairs)
     progress.begin(Step::Plan, 0);
     let fine_new: std::sync::Mutex<HashMap<usize, [u64; 4]>> = std::sync::Mutex::new(HashMap::new());
     let items: Vec<Item> = files.iter().zip(&an).map(|(f, a)| Item { file: f, analysis: a }).collect();
@@ -338,8 +338,8 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
     Ok(report)
 }
 
-/// Stufe 5: Motiv für die Bilder bestimmen, die sonst liegen blieben (Originale und Einzelstücke),
-/// und sie in `motive/<gruppe>` einplanen. `false` = abgebrochen.
+/// Stage 5: determine the subject of the images that would otherwise stay (originals and unique images)
+/// and plan them into `subjects/<group>`. `false` = cancelled.
 fn classify_stage(
     pool: &rayon::ThreadPool,
     files: &[FileEntry],
@@ -364,7 +364,7 @@ fn classify_stage(
             ));
             return Ok(true);
         };
-        // Eine Sitzung pro Arbeiter (ONNX Runtime braucht &mut); mit GPU genügt eine.
+        // One session per worker (ONNX Runtime needs &mut); with a GPU one is enough.
         let use_gpu = cfg!(feature = "gpu");
         let n = if use_gpu { 1 } else { (budget.threads() / 4).clamp(1, 4) };
         let intra = (budget.threads() / n).max(1);
@@ -401,7 +401,7 @@ fn classify_stage(
             };
             let t = Instant::now();
             let r = classify::classify_file(&mut d, &files[i].path);
-            // GPU-Regler: Pausen zwischen den Bildern begrenzen den Anteil (wirkt live).
+            // GPU slider: pauses between images limit the share (applies live).
             if d.gpu {
                 let p = budget.gpu_percent().clamp(1, 100) as u32;
                 std::thread::sleep(t.elapsed() * (100 - p) / p);
@@ -430,8 +430,8 @@ fn classify_stage(
     Ok(true)
 }
 
-/// Plant Bilder mit erkanntem Motiv in `motive/<gruppe>` ein; nur solche, die sonst liegen blieben.
-/// Gibt die Zahl je Motiv zurück (auch `Other`).
+/// Plans images with a detected subject into `subjects/<group>`; only those that would otherwise stay.
+/// Returns the count per subject (including `Other`).
 pub fn plan_subjects(files: &[FileEntry], an: &[Analysis], moves: &mut Vec<PlannedMove>) -> HashMap<crate::classify::Subject, usize> {
     let moved: std::collections::HashSet<std::path::PathBuf> = moves.iter().map(|m| m.from.clone()).collect();
     let mut counts = HashMap::new();
@@ -464,8 +464,8 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let r = d.path();
         png(&r.join("a.png"), 0);
-        fs::copy(r.join("a.png"), r.join("kopie.png")).unwrap();
-        fs::write(r.join("kaputt.jpg"), b"nope").unwrap();
+        fs::copy(r.join("a.png"), r.join("copy.png")).unwrap();
+        fs::write(r.join("broken.jpg"), b"nope").unwrap();
         let mut cfg = Config::new(r.to_path_buf());
         cfg.dry_run = true;
         let b = Budget::new(100);
@@ -473,14 +473,14 @@ mod tests {
         let rep = run(&cfg, &b, &p).unwrap();
         assert_eq!(rep.count(Bucket::Duplicates), 1);
         assert_eq!(rep.count(Bucket::Errors), 1);
-        assert!(r.join("kopie.png").exists() || r.join("a.png").exists());
+        assert!(r.join("copy.png").exists() || r.join("a.png").exists());
         assert_eq!(rep.applied, 0);
         cfg.dry_run = false;
         let rep = run(&cfg, &b, &p).unwrap();
         assert_eq!(rep.applied, 2);
-        assert!(r.join("errors/kaputt.jpg").exists());
+        assert!(r.join("errors/broken.jpg").exists());
         assert_eq!(execute::undo_last(r).unwrap(), 2);
-        assert!(r.join("kaputt.jpg").exists());
+        assert!(r.join("broken.jpg").exists());
     }
 
     #[test]
@@ -488,29 +488,29 @@ mod tests {
         use crate::classify::Subject;
         let f = |n: &str| FileEntry { path: n.into(), size: 1, mtime: 1 };
         let a = |s: Option<Subject>, broken: bool| Analysis { subject: s, broken, ..Default::default() };
-        let files = [f("kind.jpg"), f("hund.jpg"), f("kopie.jpg"), f("baum.jpg"), f("kaputt.jpg"), f("neu.jpg")];
+        let files = [f("child.jpg"), f("dog.jpg"), f("copy.jpg"), f("tree.jpg"), f("broken.jpg"), f("new.jpg")];
         let an = [
             a(Some(Subject::People), false),
             a(Some(Subject::Animals), false),
-            a(Some(Subject::People), false), // schon als Kopie eingeplant
+            a(Some(Subject::People), false), // already planned as a copy
             a(Some(Subject::Other), false),
             a(Some(Subject::Food), true),
-            a(None, false), // nicht geprüft
+            a(None, false), // not checked
         ];
-        let mut moves = vec![PlannedMove { from: "kopie.jpg".into(), bucket: Bucket::Duplicates, keep: Some("kind.jpg".into()) }];
+        let mut moves = vec![PlannedMove { from: "copy.jpg".into(), bucket: Bucket::Duplicates, keep: Some("child.jpg".into()) }];
         let counts = plan_subjects(&files, &an, &mut moves);
         let get = |n: &str| moves.iter().filter(|m| m.from == std::path::Path::new(n)).map(|m| m.bucket).collect::<Vec<_>>();
-        assert_eq!(get("kind.jpg"), [Bucket::People]);
-        assert_eq!(get("hund.jpg"), [Bucket::Animals]);
-        assert_eq!(get("kopie.jpg"), [Bucket::Duplicates]);
-        assert!(get("baum.jpg").is_empty() && get("kaputt.jpg").is_empty() && get("neu.jpg").is_empty());
+        assert_eq!(get("child.jpg"), [Bucket::People]);
+        assert_eq!(get("dog.jpg"), [Bucket::Animals]);
+        assert_eq!(get("copy.jpg"), [Bucket::Duplicates]);
+        assert!(get("tree.jpg").is_empty() && get("broken.jpg").is_empty() && get("new.jpg").is_empty());
         assert_eq!(counts[&Subject::People], 1);
         assert_eq!(counts[&Subject::Other], 1);
     }
 
     #[test]
     fn by_class_dry_run_moves_nothing() {
-        // Mit Modell (models/ im Projekt) läuft die echte Erkennung, ohne Modell wird die Stufe übersprungen.
+        // With a model (models/ in the project) the real detection runs; without a model the stage is skipped.
         let d = tempfile::tempdir().unwrap();
         let r = d.path();
         png(&r.join("a.png"), 0);

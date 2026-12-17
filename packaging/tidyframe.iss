@@ -1,9 +1,9 @@
 ﻿; TidyFrame - Installer (Inno Setup 6)
-; Installation pro Benutzer ohne Administratorrechte.
-; Bauen: tools\build_installer.bat
+; Per-user installation without administrator rights.
+; Build: tools\build_installer.bat
 
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "0.2.0"
 #endif
 #define AppName "TidyFrame"
 #define AppExe "tidyframe.exe"
@@ -18,7 +18,7 @@ AppPublisherURL=https://github.com/wikischwemler-ops/TidyFrame
 DefaultDirName={localappdata}\Programs\{#AppName}
 DefaultGroupName={#AppName}
 UsePreviousTasks=yes
-; Alle Seiten zeigen, auch bei einem Update
+; Show all pages, even on an update
 DisableWelcomePage=no
 DisableDirPage=no
 DisableProgramGroupPage=no
@@ -74,7 +74,7 @@ Source: "..\target\release\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "tidyframe.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
-; Motiv-Erkennung (nicht im Git, tools\fetch_model.ps1): YOLOX-S (Apache-2.0), ONNX Runtime (MIT)
+; Subject detection (not in Git, tools\fetch_model.ps1): YOLOX-S (Apache-2.0), ONNX Runtime (MIT)
 Source: "..\models\yolox_s.onnx"; DestDir: "{app}\models"; Flags: ignoreversion
 Source: "..\models\onnxruntime.dll"; DestDir: "{app}\models"; Flags: ignoreversion
 Source: "..\models\onnxruntime-LICENSE.txt"; DestDir: "{app}\models"; Flags: ignoreversion

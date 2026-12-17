@@ -10,7 +10,7 @@ use std::path::PathBuf;
 pub struct PlannedMove {
     pub from: PathBuf,
     pub bucket: Bucket,
-    /// Das behaltene Original (nicht bei Fehlern).
+    /// The original that is kept (not for errors).
     pub keep: Option<PathBuf>,
 }
 
@@ -19,7 +19,7 @@ pub struct Item<'a> {
     pub analysis: &'a Analysis,
 }
 
-/// Index des Originals in einer Gruppe: älteste Änderungszeit, dann kürzester Pfad, dann Pfad.
+/// Picks the original in a group: oldest modification time, then shortest path, then path.
 fn better(a: &Item, b: &Item) -> bool {
     file_better(a.file, b.file)
 }
@@ -28,17 +28,17 @@ pub fn file_better(a: &FileEntry, b: &FileEntry) -> bool {
     (a.mtime, a.path.as_os_str().len(), &a.path) < (b.mtime, b.path.as_os_str().len(), &b.path)
 }
 
-/// Wählt das Original unter `idxs` (Indizes in `files`).
+/// Chooses the original among `idxs` (indices into `files`).
 pub fn best_index(files: &[FileEntry], idxs: &[usize]) -> usize {
     *idxs.iter().reduce(|a, b| if file_better(&files[*b], &files[*a]) { b } else { a }).unwrap()
 }
 
-/// `fine` liefert für die übergebenen Item-Indizes den feinen Hash (Stufe 4), nur für unklare Paare.
+/// `fine` returns the fine hash (stage 4) for the given item indices, only for unclear pairs.
 pub fn build(items: &[Item], threshold: u32, fine: &dyn Fn(&[usize]) -> Vec<Option<[u64; 4]>>) -> Vec<PlannedMove> {
     let mut moves = Vec::new();
     let mut taken = vec![false; items.len()];
 
-    // Defekte Dateien
+    // Broken files
     for (i, it) in items.iter().enumerate() {
         if it.analysis.broken {
             moves.push(PlannedMove { from: it.file.path.clone(), bucket: Bucket::Errors, keep: None });
@@ -46,7 +46,7 @@ pub fn build(items: &[Item], threshold: u32, fine: &dyn Fn(&[usize]) -> Vec<Opti
         }
     }
 
-    // Exakte Duplikate nach Inhalt
+    // Exact duplicates by content
     let mut groups: HashMap<&str, Vec<usize>> = HashMap::new();
     for (i, it) in items.iter().enumerate() {
         if let (false, Some(h)) = (taken[i], it.analysis.blake3.as_deref()) {
@@ -67,7 +67,7 @@ pub fn build(items: &[Item], threshold: u32, fine: &dyn Fn(&[usize]) -> Vec<Opti
         }
     }
 
-    // Ähnliche (Perceptual Hash), nur unter den verbleibenden Bildern
+    // Similar images (perceptual hash), only among the remaining images
     let cand: Vec<usize> = (0..items.len()).filter(|&i| !taken[i] && items[i].analysis.dhash.is_some()).collect();
     let mut parent: Vec<usize> = (0..cand.len()).collect();
     fn find(p: &mut Vec<usize>, x: usize) -> usize {
@@ -83,7 +83,7 @@ pub fn build(items: &[Item], threshold: u32, fine: &dyn Fn(&[usize]) -> Vec<Opti
         }
         r
     }
-    // Stufe 3: grober Vergleich. Klare Fälle sofort entscheiden, unklare für Stufe 4 sammeln.
+    // Stage 3: coarse comparison. Decide clear cases at once, collect unclear ones for stage 4.
     let sure = threshold / 2;
     let maybe = (threshold * 2).min(64);
     let hashes: Vec<u64> = cand.iter().map(|&i| items[i].analysis.dhash.unwrap()).collect();
@@ -111,7 +111,7 @@ pub fn build(items: &[Item], threshold: u32, fine: &dyn Fn(&[usize]) -> Vec<Opti
             parent[ra] = rb;
         }
     }
-    // Stufe 4: feiner Hash nur für Bilder in unklaren Paaren.
+    // Stage 4: fine hash only for images in unclear pairs.
     let mut need: Vec<usize> = unsure.iter().flat_map(|(a, b, _)| [*a, *b]).collect();
     need.sort_unstable();
     need.dedup();
@@ -150,7 +150,7 @@ pub fn build(items: &[Item], threshold: u32, fine: &dyn Fn(&[usize]) -> Vec<Opti
         let best = *idxs.iter().reduce(|a, b| if better(&items[*b], &items[*a]) { b } else { a }).unwrap();
         let best_hash = items[best].analysis.dhash.unwrap();
         for &i in idxs {
-            // Schutz gegen Ketten (A~B, B~C, aber A≁C): jedes Mitglied muss dem Original selbst nahe sein.
+            // Guard against chains (A~B, B~C, but A≁C): every member must be close to the original itself.
             if i != best && hamming(best_hash, items[i].analysis.dhash.unwrap()) <= maybe {
                 moves.push(PlannedMove {
                     from: items[i].file.path.clone(),
@@ -196,7 +196,7 @@ mod tests {
 
     #[test]
     fn unclear_pairs_use_fine_stage() {
-        // dHash-Abstand 8: über "sicher" (3), unter "vielleicht" (12) -> feine Prüfung entscheidet.
+        // dHash distance 8: above "sure" (3), below "maybe" (12) -> the fine check decides.
         let v = vec![mk("p.jpg", 1, "h1", Some(0), false), mk("q.jpg", 2, "h2", Some(0xFF), false)];
         let items: Vec<Item> = v.iter().map(|(f, a)| Item { file: f, analysis: a }).collect();
         let close = build(&items, 6, &|idx| vec![Some([1, 0, 0, 0]); idx.len()]);

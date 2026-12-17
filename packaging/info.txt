@@ -2,11 +2,14 @@
 
 What it does
 - Finds exact duplicates by content, similar pictures and broken files.
+- Optionally sorts by subject (people, animals, vehicles, food) with a local
+  AI model.
 - Works in stages: fast and rough first, finer only for unclear cases.
 - Moves findings into review folders; nothing is ever deleted.
-- Dry run by default, journal with undo, log viewer, live CPU/RAM/GPU load
-  with a slider for how much TidyFrame may use.
-- German and English.
+- Analysis first, moving only when you click "Sort"; journal with undo,
+  log viewer, live CPU/RAM/GPU load with a slider for how much TidyFrame
+  may use.
+- English and German (UI and folder names).
 
 Options on the next pages
 - Desktop icon.
@@ -15,14 +18,3 @@ Options on the next pages
 
 TidyFrame is installed for your user only and needs no administrator rights.
 It works fully offline.
-
----
-
-TidyFrame sortiert Fotoordner an Ort und Stelle.
-
-- Findet exakte Duplikate, ähnliche Bilder und defekte Dateien.
-- Arbeitet stufenweise: erst grob und schnell, genauer nur bei unklaren Fällen.
-- Verschiebt Funde in Prüfordner; es wird nie etwas gelöscht.
-- Trockenlauf, Journal mit Rückgängig, Protokoll, Live-Auslastung von CPU,
-  RAM und GPU mit Regler, wie viel TidyFrame nutzen darf.
-- Deutsch und Englisch, arbeitet komplett offline, keine Administratorrechte.

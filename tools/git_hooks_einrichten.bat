@@ -1,7 +1,7 @@
 @echo off
-rem Aktiviert die Git-Hooks aus .githooks (neue Branches nur zweistufig als xxx/yyy). Einmal je Klon ausfuehren.
+rem Enables the Git hooks from .githooks (new branches only with two levels, as xxx/yyy). Run once per clone.
 cd /d "%~dp0.."
-git config core.hooksPath .githooks || (echo Git nicht gefunden. & pause & exit /b 1)
-echo Git-Hooks aktiv: neue Branches nur noch zweistufig, z. B. fix/garmin-tokens oder %USERNAME%/hf-zonen.
-echo Regeln: .githooks\branch-rules.json
+git config core.hooksPath .githooks || (echo Git not found. & pause & exit /b 1)
+echo Git hooks active: new branches must use two levels, e.g. fix/garmin-tokens or %USERNAME%/hr-zones.
+echo Rules: .githooks\branch-rules.json
 pause

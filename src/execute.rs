@@ -34,7 +34,7 @@ fn free_name(dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
     unreachable!()
 }
 
-/// Verschiebt mit Größenprüfung; bei Laufwerkswechsel Kopie mit Hash-Prüfung.
+/// Moves with a size check; across drives, copies with a hash check.
 fn move_verified(from: &Path, to: &Path) -> Result<()> {
     let size = fs::metadata(from)?.len();
     if fs::rename(from, to).is_ok() {
@@ -49,11 +49,11 @@ fn move_verified(from: &Path, to: &Path) -> Result<()> {
         let _ = fs::remove_file(to);
         bail!(crate::tr!("Hash-Prüfung fehlgeschlagen: {}", "Hash check failed: {}", from.display()));
     }
-    fs::remove_file(from)?; // erst nach erfolgreicher Prüfung der Kopie
+    fs::remove_file(from)?; // only after the copy was verified successfully
     Ok(())
 }
 
-/// Führt den Plan aus und schreibt ein Journal. Gibt die tatsächlichen Verschiebungen zurück.
+/// Executes the plan and writes a journal. Returns the moves actually made.
 pub fn run(root: &Path, lang: Lang, moves: &[PlannedMove], mut on_step: impl FnMut(usize, &Path)) -> Result<Vec<JournalEntry>> {
     let state = root.join(STATE_DIR);
     fs::create_dir_all(&state)?;
@@ -65,7 +65,7 @@ pub fn run(root: &Path, lang: Lang, moves: &[PlannedMove], mut on_step: impl FnM
         on_step(i, &m.from);
         let dir = root.join(m.bucket.rel(lang));
         fs::create_dir_all(&dir)?;
-        let name = m.from.file_name().context("Dateiname fehlt")?;
+        let name = m.from.file_name().with_context(|| crate::tr!("Dateiname fehlt", "missing file name"))?;
         let to = free_name(&dir, name);
         if let Err(e) = move_verified(&m.from, &to) {
             log::error(crate::tr!("Übersprungen: {} ({})", "Skipped: {} ({})", m.from.display(), e));
@@ -80,7 +80,7 @@ pub fn run(root: &Path, lang: Lang, moves: &[PlannedMove], mut on_step: impl FnM
     Ok(done)
 }
 
-/// Macht den letzten Lauf rückgängig. Gibt die Anzahl zurückgeholter Dateien zurück.
+/// Undoes the last run. Returns the number of restored files.
 pub fn undo_last(root: &Path) -> Result<usize> {
     let state = root.join(STATE_DIR);
     let mut js: Vec<PathBuf> = fs::read_dir(&state)

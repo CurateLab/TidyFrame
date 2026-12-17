@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 static LANG: AtomicU8 = AtomicU8::new(1);
 
-/// Sprache für Protokoll und Konsole (die Oberfläche setzt sie beim Umschalten).
+/// Language for log and console (the GUI sets it when switching).
 pub fn set_lang(l: Lang) {
     LANG.store(if l == Lang::En { 1 } else { 0 }, Ordering::Relaxed);
 }
@@ -12,7 +12,7 @@ pub fn lang() -> Lang {
     if LANG.load(Ordering::Relaxed) == 1 { Lang::En } else { Lang::De }
 }
 
-/// `tr!("deutsch {}", "english {}", arg)` wählt je nach eingestellter Sprache.
+/// `tr!("deutsch {}", "english {}", arg)` picks according to the configured language.
 #[macro_export]
 macro_rules! tr {
     ($de:literal, $en:literal $(, $a:expr)* $(,)?) => {
@@ -37,13 +37,13 @@ impl Lang {
     }
 }
 
-/// Zielordner innerhalb des sortierten Ordners.
+/// Target folder inside the sorted folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Bucket {
     Duplicates,
     Similar,
     Errors,
-    /// Motiv-Ordner (Stufe 5, nur auf Wunsch): `motive/<gruppe>`.
+    /// Subject folders (stage 5, only on request): `subjects/<group>` (German: `motive/<gruppe>`).
     People,
     Animals,
     Vehicles,
@@ -73,7 +73,7 @@ impl Bucket {
             (Bucket::Food, Lang::En) => "subjects/food",
         }
     }
-    /// Zielordner relativ zum sortierten Ordner, mit dem Pfadtrenner des Systems.
+    /// Target folder relative to the sorted folder, with the system's path separator.
     pub fn rel(self, lang: Lang) -> PathBuf {
         self.dir(lang).split('/').collect()
     }
@@ -82,7 +82,7 @@ impl Bucket {
     }
 }
 
-/// Ordnername im Zielordner, der beim Einlesen übersprungen wird.
+/// Folder name in the target folder that is skipped when scanning.
 pub const STATE_DIR: &str = ".tidyframe";
 
 pub fn is_managed_dir(name: &str) -> bool {
@@ -97,9 +97,9 @@ pub struct Config {
     pub root: PathBuf,
     pub dry_run: bool,
     pub lang: Lang,
-    /// Maximaler Hamming-Abstand (0..=64) für "ähnlich".
+    /// Maximum Hamming distance (0..=64) for "similar".
     pub similar_threshold: u32,
-    /// Stufe 5: Motive erkennen und in `motive/<gruppe>` einplanen (nur auf Wunsch).
+    /// Stage 5: detect subjects and plan them into `subjects/<group>` (only on request).
     pub by_class: bool,
 }
 

@@ -1,4 +1,4 @@
-//! TidyFrame: Kernbibliothek des Foto-Sortierers.
+//! TidyFrame: core library of the photo sorter.
 pub mod classify;
 pub mod cli;
 pub mod config;

@@ -1,5 +1,5 @@
 @echo off
-rem Baut TidyFrame (Release) und danach den Installer. Fenster bleibt offen.
+rem Builds TidyFrame (release) and then the installer. The window stays open.
 setlocal
 cd /d "%~dp0.."
 set "LLVM=D:\workspace\tools\llvm-mingw\llvm-mingw-20261202-ucrt-x86_64\bin"
@@ -13,11 +13,11 @@ set "ISCC=%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"
 if not exist "%ISCC%" set "ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
 "%ISCC%" packaging\tidyframe.iss || goto :fail
 echo.
-echo Fertig: dist\TidyFrame-Setup-*.exe
+echo Done: dist\TidyFrame-Setup-*.exe
 pause
 exit /b 0
 :fail
 echo.
-echo FEHLER beim Bauen.
+echo ERROR while building.
 pause
 exit /b 1
