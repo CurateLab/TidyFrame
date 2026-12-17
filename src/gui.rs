@@ -214,12 +214,15 @@ fn stat_tile(ui: &mut egui::Ui, width: f32, value: f32, color: Color32, title: &
         .inner_margin(egui::Margin::symmetric(10, 6))
         .show(ui, |ui| {
             ui.set_width(width - 22.0);
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(format!("{:.0}", value)).monospace().size(26.0).strong().color(color));
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    ui.add(egui::Label::new(egui::RichText::new(title).strong()).truncate());
-                    ui.add(egui::Label::new(egui::RichText::new(hint).small().color(theme::MUTED)).truncate());
+            ui.scope(|ui| {
+                ui.set_max_width(width - 22.0 - 28.0); // rechts bleibt Platz für das Ordner-Symbol
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(format!("{:.0}", value)).monospace().size(22.0).strong().color(color));
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        ui.add(egui::Label::new(egui::RichText::new(title).strong()).truncate());
+                        ui.add(egui::Label::new(egui::RichText::new(hint).small().color(theme::MUTED)).truncate());
+                    });
                 });
             });
         });
@@ -413,19 +416,19 @@ impl eframe::App for App {
                 });
         }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::same(16))).show(ctx, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                if ui.available_width() >= 820.0 {
-                    // Breit: Einstellungen links, Fortschritt und Ergebnis rechts.
-                    ui.columns(2, |cols| {
-                        self.controls(&mut cols[0]);
-                        self.results(&mut cols[1]);
-                    });
-                } else {
+            if ui.available_width() >= 820.0 {
+                // Breit: zwei angedockte Spalten, jede scrollt für sich (keine Lücke links).
+                ui.columns(2, |cols| {
+                    egui::ScrollArea::vertical().id_salt("col_left").auto_shrink([false, false]).show(&mut cols[0], |ui| self.controls(ui));
+                    egui::ScrollArea::vertical().id_salt("col_right").auto_shrink([false, false]).show(&mut cols[1], |ui| self.results(ui));
+                });
+            } else {
+                egui::ScrollArea::vertical().id_salt("col_single").auto_shrink([false, false]).show(ui, |ui| {
                     self.controls(ui);
                     ui.add_space(10.0);
                     self.results(ui);
-                }
-            });
+                });
+            }
         });
     }
 }
@@ -666,10 +669,10 @@ impl App {
                 let per_row = ((avail / 140.0) as usize).clamp(1, 4);
                 let w = (avail - 10.0 * (per_row as f32 - 1.0) - 1.0) / per_row as f32;
                 let tiles = [
-                    (Some(Bucket::Duplicates), rep.count(Bucket::Duplicates) as f32, Color32::from_rgb(240, 170, 60), tr(l, "Exakte Kopien", "Exact copies"), tr(l, "sicher löschbar", "safe to delete")),
+                    (Some(Bucket::Duplicates), rep.count(Bucket::Duplicates) as f32, Color32::from_rgb(240, 170, 60), tr(l, "Kopien", "Copies"), tr(l, "sicher löschbar", "safe to delete")),
                     (Some(Bucket::Similar), rep.count(Bucket::Similar) as f32, theme::BLUE, tr(l, "Ähnlich", "Similar"), tr(l, "bitte selbst ansehen", "please review")),
                     (Some(Bucket::Errors), rep.count(Bucket::Errors) as f32, Color32::from_rgb(235, 90, 90), tr(l, "Defekt", "Broken"), tr(l, "nicht lesbar", "unreadable")),
-                    (None, stay as f32, Color32::from_rgb(70, 200, 120), tr(l, "Bleiben liegen", "Stay put"), tr(l, "unverändert", "untouched")),
+                    (None, stay as f32, Color32::from_rgb(70, 200, 120), tr(l, "Bleiben", "Kept"), tr(l, "unverändert", "untouched")),
                 ];
                 let tip = tr(l, "Klicken: Ordner im Explorer öffnen", "Click to open the folder in Explorer");
                 for row in tiles.chunks(per_row) {
