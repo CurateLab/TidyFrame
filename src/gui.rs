@@ -258,7 +258,11 @@ impl App {
                     } else {
                     ui.horizontal(|ui| {
                         ui.label(tr(l, "Strenge", "Strictness"));
-                        ui.add(egui::Slider::new(&mut self.cull_level, 1..=3).show_value(false));
+                        ui.label(egui::RichText::new(tr(l, "locker", "loose")).small().color(theme::MUTED));
+                        ui.add(egui::Slider::new(&mut self.cull_level, 1..=3).show_value(false))
+                            .on_hover_text(tr(l, "Links locker: nur eindeutig misslungene Bilder. Rechts streng: auch grenzwertig weiche.", "Left loose: only clearly failed photos. Right strict: also borderline soft ones."));
+                        ui.label(egui::RichText::new(tr(l, "streng", "strict")).small().color(theme::MUTED));
+                        ui.add_space(8.0);
                         let name = match self.cull_level { 1 => tr(l, "locker (nur eindeutige Fälle)", "loose (only clear cases)"), 2 => tr(l, "normal", "normal"), _ => tr(l, "streng", "strict") };
                         ui.label(egui::RichText::new(name).strong().color(theme::ACCENT));
                     });
