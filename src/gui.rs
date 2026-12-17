@@ -211,13 +211,16 @@ fn stat_tile(ui: &mut egui::Ui, width: f32, value: f32, color: Color32, title: &
         .fill(color.gamma_multiply(0.10))
         .stroke(Stroke::new(1.0_f32, color.gamma_multiply(0.45)))
         .corner_radius(egui::CornerRadius::same(10))
-        .inner_margin(egui::Margin::same(10))
+        .inner_margin(egui::Margin::symmetric(10, 6))
         .show(ui, |ui| {
             ui.set_width(width - 22.0);
-            ui.vertical(|ui| {
-                ui.label(egui::RichText::new(format!("{:.0}", value)).monospace().size(30.0).strong().color(color));
-                ui.add(egui::Label::new(egui::RichText::new(title).strong()).truncate());
-                ui.add(egui::Label::new(egui::RichText::new(hint).small().color(theme::MUTED)).truncate());
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(format!("{:.0}", value)).monospace().size(26.0).strong().color(color));
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.add(egui::Label::new(egui::RichText::new(title).strong()).truncate());
+                    ui.add(egui::Label::new(egui::RichText::new(hint).small().color(theme::MUTED)).truncate());
+                });
             });
         });
     let resp = ui.interact(inner.response.rect, egui::Id::new(("tile", title)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip);
@@ -646,7 +649,7 @@ impl App {
                     ui.ctx().request_repaint();
                 }
                 let avail = ui.available_width();
-                let per_row = ((avail / 150.0) as usize).clamp(1, 4);
+                let per_row = ((avail / 140.0) as usize).clamp(1, 4);
                 let w = (avail - 10.0 * (per_row as f32 - 1.0) - 1.0) / per_row as f32;
                 let tiles = [
                     (Some(Bucket::Duplicates), rep.count(Bucket::Duplicates) as f32, Color32::from_rgb(240, 170, 60), tr(l, "Exakte Kopien", "Exact copies"), tr(l, "sicher löschbar", "safe to delete")),
