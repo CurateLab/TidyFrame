@@ -2,29 +2,54 @@
 
 Offline photo sorter written in Rust. Finds duplicates by **content** (never by name), similar images and broken files, and sorts them into subfolders. Everything runs locally, without cloud, without Python.
 
-![TidyFrame: GUI with load gauges and sliders](docs/images/gui.png)
+![TidyFrame after an analysis: groups found, results, PC load](docs/images/gui.png)
 
-*GUI with demo data: PC load in percent and sliders for how much of it TidyFrame may use. Wide window: two columns.*
+*After “Analyze” (demo pictures): the groups TidyFrame found by itself, what would be moved, and the PC load. Nothing has been changed yet.*
 
-![Narrow window: single column](docs/images/gui-schmal.png)
+## What TidyFrame does
 
-*Narrow window: single column, bars and sliders use the full width.*
+TidyFrame tidies up a folder of photos (for example an old phone backup) so that you only have to look at what matters. You choose a folder; TidyFrame looks at every image and proposes where it belongs:
 
-## Features (v0.2)
+| Finding | How it is recognised | Folder (English / German) |
+|---|---|---|
+| **Exact copies** | Same content byte for byte (BLAKE3 hash), no matter the file name. The best version (largest, oldest) stays, the copies are moved | `_duplicates_2_delete` / `_duplikate_2_delete` |
+| **Similar images** | Nearly the same picture (perceptual hash): edited, resized or burst shots | `similar_to_review` / `aehnlich_zum_pruefen` |
+| **Broken files** | The image cannot be decoded | `errors` / `fehler` |
+| **Content groups** (optional) | A local AI model (CLIP) looks at each image and recognises what it shows. Topics such as documents and receipts, screenshots, food, electronics, people, children, animals, vehicles, nature, beach become groups by themselves when enough photos match them. You decide which groups to keep and how they are called | `subjects/<group>` / `motive/<gruppe>` |
+| Everything else | Unique pictures without a sure group | stays where it is |
 
-- Exact duplicates (BLAKE3) → `_duplicates_2_delete` (safe to delete)
-- Similar images (perceptual hash) → `similar_to_review` (review them yourself)
-- Broken files → `errors`
-- Optionally by content → `subjects/<group>`: automatic content groups (local AI model CLIP ViT-B/32, offline): every image is compared with a built-in vocabulary bundled into topics such as documents, screens, food, electronics, people, children, animals, vehicles, nature, beach; a topic becomes a group only if enough photos match it surely. After the analysis you tick the groups to keep and can rename them; images without a sure group stay where they are
-- Two steps in the GUI: choose a folder (nothing starts by itself), “Analyze” shows what would happen without changing anything, “Sort” then moves the findings into the folders. Plus a journal, “Undo last run” and a cache (resumable)
-- “Move all to root”: pulls every photo and video out of all subfolders into the chosen folder and removes the empty subfolders, to sort again from scratch (other files and hidden folders stay; undo works)
-- Nothing is ever deleted, only moved; size or hash is verified
-- GUI with round gauges for CPU, RAM, GPU (any vendor via Windows counters) and disk, green/yellow/red depending on load; the inner blue part is TidyFrame's share
-- Slider “TidyFrame may use” for CPU (cores, live), RAM (limit for image data loaded at the same time) and GPU (applies to the AI analysis)
-- Log viewer: every decision with its reason, filterable, can be copied and saved; additionally `.tidyframe/log.txt` in the folder
-- English and German (UI and folder names). English is the default; use `--lang de` (or the language switch in the GUI) for German messages and the German folder names `_duplikate_2_delete`, `aehnlich_zum_pruefen`, `fehler`, `motive/<gruppe>` (e.g. `motive/dokumente`, `motive/essen`)
+How it works for you:
 
-Since 0.2.5 the AI stage runs on the GPU (DirectML, any vendor; CPU fallback), by default up to 80 %. Since 0.3.0 the groups are found from the image content (CLIP). Planned: HEIC. See the [roadmap](docs/ROADMAP.md).
+1. **Choose a folder.** Nothing starts by itself.
+2. **Analyze.** TidyFrame only shows what it would do: counts, example pictures (original next to copy) and every decision with its reason in the log. No file is touched.
+3. **Choose the groups.** Tick the content groups you want and rename them if you like (e.g. “documents” → “Receipts 2024”).
+4. **Sort.** The files are moved into the folders. **Nothing is ever deleted**; every move is written to a journal, and “Undo last run” puts everything back.
+
+More tools:
+
+- **Move all to root** pulls every photo and video out of all subfolders back into the chosen folder and removes the empty folders, to sort again from scratch (undo works).
+- **Check for updates** asks for a newer version only when you click it; **Install now** downloads it, checks its SHA-256 checksum, installs it and restarts TidyFrame.
+
+![A newer version was found: install it with one click](docs/images/gui-update.png)
+
+*“Check for updates” found a newer version: “Install now” or open the download page.*
+
+## Features
+
+- Runs completely offline on your PC: no cloud, no account, no Python. The only network access is “Check for updates”, and only when you click it.
+- Fast in stages: cheap checks first, exact checks only for unclear cases; results are cached, so a second run is quick and an interrupted run continues.
+- AI analysis on the GPU (DirectML, any vendor), with a CPU fallback.
+- Load gauges for CPU, RAM, GPU and disk; sliders decide how much of the PC TidyFrame may use (by default CPU 75 %, GPU 80 %).
+- Log viewer: every decision with its reason, filterable, can be copied and saved; additionally `.tidyframe/log.txt` in the folder.
+- English and German (UI and folder names); switch with EN/DE or `--lang de`.
+- Command line with a live dashboard for scripts.
+- Version shown in the title; the program icon is embedded in the EXE.
+
+Planned: HEIC (iPhone photos in HEIC format stay where they are for now). See the [roadmap](docs/ROADMAP.md).
+
+## Download
+
+Installers and portable ZIPs are published in the public repository [wikischwemler-ops/TidyFrame-releases](https://github.com/wikischwemler-ops/TidyFrame-releases/releases/latest). TidyFrame's update check also looks there.
 
 ## Usage
 
@@ -37,7 +62,9 @@ tidyframe.exe D:\Photos --flatten     # dry run: move all photos/videos from sub
 tidyframe.exe D:\Photos --flatten --apply  # ... and remove the empty subfolders (undo works)
 tidyframe.exe D:\Photos --by-class    # also find content groups (dry run; --apply moves all groups found)
 tidyframe.exe D:\Photos --limit 50 --lang de --threshold 6 --verbose   # log on stderr
-tidyframe.exe D:\Photos --gui --start # open the GUI and create the plan right away
+tidyframe.exe D:\Photos --gui --start --by-class  # open the GUI and analyse right away
+tidyframe.exe --check-update          # ask whether a newer version exists
+tidyframe.exe --version
 ```
 
 In the console TidyFrame shows a live dashboard (colored bars for CPU, RAM, GPU, disk, stage, progress, time left) and the most important log lines.
@@ -48,7 +75,7 @@ Analysis works in stages: cheap checks first, exact checks only for unclear case
 
 ## Installer
 
-The installer (Inno Setup, no administrator rights, English and German) is attached to the release as `TidyFrame-Setup-<version>.exe`. To build it yourself: `tools\build_installer.bat` (needs [Inno Setup 6](https://jrsoftware.org/isinfo.php) and Python with Pillow for the graphics).
+The installer (Inno Setup, no administrator rights, English and German) is published as `TidyFrame-Setup-<version>.exe` in [TidyFrame-releases](https://github.com/wikischwemler-ops/TidyFrame-releases/releases). Release checklist: upload it there too, otherwise the update check does not see the version. To build it yourself: `tools\build_installer.bat` (needs [Inno Setup 6](https://jrsoftware.org/isinfo.php) and Python with Pillow for the graphics).
 
 ## Building
 

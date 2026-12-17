@@ -22,6 +22,8 @@ Status: ✅ available (v0.2) · 🔜 planned v0.3 · 💡 idea
 | Topics via CLIP | 🔜 | local, offline |
 | HEIC decoding without the Windows extension | 🔜 | until then only hash duplicates |
 | GPU inference (DirectML, any vendor; CPU fallback) | ✅ | 0.2.5; the AI stage about 5× faster on a GTX 1060 |
+| Check for updates (only on click) and one-click install (SHA-256 checked, silent setup, restart) | ✅ | 0.3.1; `--check-update`; source: public repo TidyFrame-releases |
+| Program icon embedded in the EXE, version in the title and `--version` | ✅ | 0.3.1 |
 | Watch mode | 💡 | |
 | Installer (Inno Setup) | ✅ | |
 

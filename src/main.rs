@@ -48,16 +48,28 @@ struct Args {
     /// Open the GUI (also with folder) / Oberfläche starten
     #[arg(long)]
     gui: bool,
+    /// Ask GitHub whether a newer version exists (only this request is sent) / Nach Updates suchen
+    #[arg(long)]
+    check_update: bool,
 }
 
 fn main() -> anyhow::Result<()> {
     let a = Args::parse();
+    if a.check_update {
+        tidyframe::config::set_lang(Lang::parse(&a.lang));
+        let mine = tidyframe::update::current();
+        match tidyframe::update::check().map_err(|e| anyhow::anyhow!(e))? {
+            tidyframe::update::Check::UpToDate { latest } => println!("{} ({mine}; {latest})", tidyframe::tr!("TidyFrame ist aktuell", "TidyFrame is up to date")),
+            tidyframe::update::Check::Newer { latest, url, .. } => println!("{} {latest} ({mine}): {url}", tidyframe::tr!("Neue Version verfügbar:", "New version available:")),
+        }
+        return Ok(());
+    }
     if a.folder.is_none() || a.gui {
         #[cfg(windows)]
         unsafe {
             FreeConsole();
         }
-        gui::run(a.folder, a.start).map_err(|e| anyhow::anyhow!("{e}"))?;
+        gui::run(a.folder, a.start, a.by_class, Lang::parse(&a.lang)).map_err(|e| anyhow::anyhow!("{e}"))?;
         return Ok(());
     }
     // Without a terminal (pipe/script) log lines go straight to stderr; otherwise the dashboard shows them.
