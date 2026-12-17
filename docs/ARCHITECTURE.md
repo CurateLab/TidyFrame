@@ -24,7 +24,7 @@ src/
    - BLAKE3 over the file content (cached by path + size + modification time).
    - Decode the image, perceptual hash on a downscaled copy (dHash 64 bit). Decoding errors → `errors` (German: `fehler`).
 3. **Plan**: same BLAKE3 → exact duplicates (one original stays, the rest → `_duplicates_2_delete`, German: `_duplikate_2_delete`). Hamming distance ≤ threshold → `similar_to_review` (German: `aehnlich_zum_pruefen`), only the non-originals.
-4. **Execute** (not in a dry run): `rename` within the same folder tree (same drive, content stays unchanged), size is verified after the move, one journal line per move.
+4. **Execute** (not in a dry run): `rename` within the same folder tree (same drive, content stays unchanged), size is verified after the move, one journal line per move. The file's subfolder below the chosen folder is kept: `102APPLE/IMG.JPG` goes to `similar_to_review/102APPLE/IMG.JPG`.
 5. **Undo**: replay the journal backwards.
 
 ## Resource sliders

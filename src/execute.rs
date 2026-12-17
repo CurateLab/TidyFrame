@@ -53,6 +53,13 @@ fn move_verified(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Target folder of a move: the bucket folder plus the file's subfolder below `root`,
+/// so `root/102APPLE/IMG.JPG` goes to `root/similar_to_review/102APPLE/IMG.JPG`.
+pub fn target_dir(root: &Path, lang: Lang, m: &PlannedMove) -> PathBuf {
+    let sub = m.from.parent().and_then(|p| p.strip_prefix(root).ok()).unwrap_or(Path::new(""));
+    root.join(m.bucket.rel(lang)).join(sub)
+}
+
 /// Executes the plan and writes a journal. Returns the moves actually made.
 pub fn run(root: &Path, lang: Lang, moves: &[PlannedMove], mut on_step: impl FnMut(usize, &Path)) -> Result<Vec<JournalEntry>> {
     let state = root.join(STATE_DIR);
@@ -63,7 +70,7 @@ pub fn run(root: &Path, lang: Lang, moves: &[PlannedMove], mut on_step: impl FnM
     let mut done = Vec::new();
     for (i, m) in moves.iter().enumerate() {
         on_step(i, &m.from);
-        let dir = root.join(m.bucket.rel(lang));
+        let dir = target_dir(root, lang, m);
         fs::create_dir_all(&dir)?;
         let name = m.from.file_name().with_context(|| crate::tr!("Dateiname fehlt", "missing file name"))?;
         let to = free_name(&dir, name);
@@ -107,4 +114,37 @@ pub fn undo_last(root: &Path) -> Result<usize> {
     }
     fs::rename(&last, last.with_extension("undone"))?;
     Ok(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Bucket;
+
+    #[test]
+    fn target_keeps_subfolders() {
+        let root = Path::new("R");
+        let mv = |from: PathBuf| PlannedMove { from, bucket: Bucket::Similar, keep: None };
+        let deep = mv(root.join("102APPLE").join("a").join("IMG_1.JPG"));
+        assert_eq!(target_dir(root, Lang::En, &deep), root.join("similar_to_review").join("102APPLE").join("a"));
+        let top = mv(root.join("IMG_2.JPG"));
+        assert_eq!(target_dir(root, Lang::En, &top), root.join("similar_to_review"));
+        let subj = PlannedMove { from: root.join("x").join("p.jpg"), bucket: Bucket::People, keep: None };
+        assert_eq!(target_dir(root, Lang::De, &subj), root.join("motive").join("personen").join("x"));
+    }
+
+    #[test]
+    fn run_and_undo_with_subfolders() {
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        fs::create_dir_all(r.join("102APPLE")).unwrap();
+        let f = r.join("102APPLE").join("IMG_1.JPG");
+        fs::write(&f, b"x").unwrap();
+        let moves = [PlannedMove { from: f.clone(), bucket: Bucket::Similar, keep: None }];
+        let done = run(r, Lang::En, &moves, |_, _| {}).unwrap();
+        assert_eq!(done[0].to, r.join("similar_to_review").join("102APPLE").join("IMG_1.JPG"));
+        assert!(!f.exists());
+        assert_eq!(undo_last(r).unwrap(), 1);
+        assert!(f.exists());
+    }
 }
