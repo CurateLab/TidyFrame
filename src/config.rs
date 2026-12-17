@@ -46,9 +46,13 @@ pub enum Bucket {
     /// Automatically found content groups (stage 5, only on request): `subjects/<group>`
     /// (German: `motive/<gruppe>`); the group's folder name is in `PlannedMove::group`.
     Subjects,
+    /// Culling: technically unusable photos, `rejected/<reason>` (German: `aussortiert/<grund>`).
+    Rejected,
+    /// Culling after the review: the photos the user kept, `selected` (German: `verwendet`).
+    Selected,
 }
 
-pub const ALL_BUCKETS: [Bucket; 4] = [Bucket::Duplicates, Bucket::Similar, Bucket::Errors, Bucket::Subjects];
+pub const ALL_BUCKETS: [Bucket; 6] = [Bucket::Duplicates, Bucket::Similar, Bucket::Errors, Bucket::Rejected, Bucket::Selected, Bucket::Subjects];
 
 
 impl Bucket {
@@ -62,6 +66,10 @@ impl Bucket {
             (Bucket::Errors, Lang::En) => "errors",
             (Bucket::Subjects, Lang::De) => "motive",
             (Bucket::Subjects, Lang::En) => "subjects",
+            (Bucket::Rejected, Lang::De) => "aussortiert",
+            (Bucket::Rejected, Lang::En) => "rejected",
+            (Bucket::Selected, Lang::De) => "verwendet",
+            (Bucket::Selected, Lang::En) => "selected",
         }
     }
     /// Target folder relative to the sorted folder, with the system's path separator.
@@ -92,9 +100,22 @@ pub struct Config {
     pub similar_threshold: u32,
     /// Stage 5: find content groups and plan them into `subjects/<group>` (only on request).
     pub by_class: bool,
+    /// Thoroughness of the content look (1 fast … 3 thorough): how many views of each image the
+    /// model sees (centre crop; plus the whole image; plus crops along the long side).
+    pub detail: u8,
     /// Groups the user accepted (folder name, files). When set, stage 5 does not search again
     /// but moves exactly these files (only those that would otherwise stay).
     pub groups: Option<Vec<(String, Vec<PathBuf>)>>,
+    /// Culling: sort out technically unusable photos into `_unusable/<reason>`.
+    pub cull: bool,
+    pub cull_settings: crate::quality::CullSettings,
+    /// The user's decisions from the review view (path → true = unusable, false = keep). They
+    /// override the measured verdict.
+    pub cull_overrides: std::collections::HashMap<PathBuf, bool>,
+    /// Culling: also move the photos that are kept, into `selected` / `verwendet`.
+    pub cull_move_kept: bool,
+    /// Find similar images (perceptual hash). Off: only exact copies and broken files.
+    pub similar: bool,
 }
 
 impl Config {
@@ -105,7 +126,13 @@ impl Config {
             lang: Lang::En,
             similar_threshold: 6,
             by_class: false,
+            detail: 2,
             groups: None,
+            cull: false,
+            cull_settings: Default::default(),
+            cull_overrides: Default::default(),
+            cull_move_kept: false,
+            similar: true,
         }
     }
 }
@@ -120,6 +147,9 @@ mod tests {
         assert!(is_managed_dir("subjects"));
         assert!(is_managed_dir("fehler"));
         assert!(!is_managed_dir("personen"));
+        assert!(is_managed_dir("aussortiert") && is_managed_dir("verwendet") && is_managed_dir("rejected"));
+        // LightCraft's own folder is not ours.
+        assert!(!is_managed_dir("_aussortiert"));
         assert_eq!(Bucket::Subjects.rel(Lang::De), PathBuf::from("motive"));
         assert!(Bucket::Subjects.is_subject() && !Bucket::Errors.is_subject());
     }
