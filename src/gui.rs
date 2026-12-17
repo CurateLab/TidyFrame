@@ -148,7 +148,7 @@ impl App {
         log::with_entries(|all| {
             let idx: Vec<usize> = (0..all.len()).filter(|&i| all[i].level >= min).collect();
             let row_h = ui.text_style_height(&egui::TextStyle::Monospace);
-            egui::ScrollArea::both().auto_shrink([false, false]).stick_to_bottom(follow).show_rows(ui, row_h, idx.len(), |ui, range| {
+            egui::ScrollArea::both().auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible).stick_to_bottom(follow).show_rows(ui, row_h, idx.len(), |ui, range| {
                 for i in range {
                     let e = &all[idx[i]];
                     let col = match e.level {
@@ -214,9 +214,11 @@ fn stat_tile(ui: &mut egui::Ui, width: f32, value: f32, color: Color32, title: &
         .inner_margin(egui::Margin::same(10))
         .show(ui, |ui| {
             ui.set_width(width - 22.0);
-            ui.label(egui::RichText::new(format!("{:.0}", value)).monospace().size(30.0).strong().color(color));
-            ui.label(egui::RichText::new(title).strong());
-            ui.label(egui::RichText::new(hint).small().color(theme::MUTED));
+            ui.vertical(|ui| {
+                ui.label(egui::RichText::new(format!("{:.0}", value)).monospace().size(30.0).strong().color(color));
+                ui.add(egui::Label::new(egui::RichText::new(title).strong()).truncate());
+                ui.add(egui::Label::new(egui::RichText::new(hint).small().color(theme::MUTED)).truncate());
+            });
         });
 }
 
@@ -507,7 +509,7 @@ impl App {
             ui.label(egui::RichText::new(tr(l, "GPU-Anteil wirkt bei der KI-Analyse (v0.2)", "GPU share applies to AI analysis (v0.2)")).small().color(theme::MUTED));
             ui.add_space(8.0);
             ui.label(egui::RichText::new(tr(l, "Verlauf der letzten 5 Minuten", "History of the last 5 minutes").to_uppercase()).small().color(theme::MUTED).strong());
-            let h = (ui.available_height() - 72.0).max(110.0);
+            let h = (ui.available_height() - 92.0).max(110.0);
             big_chart(ui, &self.hist, ["CPU", "RAM", "GPU", tr(l, "Datenträger", "Disk")], l, h);
         });
     }
@@ -535,15 +537,16 @@ impl App {
         let Some(rep) = &self.report else { return };
         let mut pairs: Vec<(PathBuf, PathBuf, Bucket)> = rep.moves.iter().filter_map(|m| m.keep.clone().map(|k| (k, m.from.clone(), m.bucket))).collect();
         pairs.sort_by_key(|p| if p.2 == Bucket::Similar { 0 } else { 1 });
-        pairs.truncate(12);
+        pairs.truncate(60);
         if pairs.is_empty() {
             return;
         }
         ui.add_space(10.0);
         let ctx = ui.ctx().clone();
-        let mut budget = 2usize;
+        let mut budget = 4usize;
         theme::card(ui, tr(l, "Vorschau: Original ↔ Fund", "Preview: original ↔ finding"), |ui| {
-            let per_row = ((ui.available_width() / 270.0) as usize).max(1);
+            egui::ScrollArea::vertical().id_salt("preview").max_height(340.0).auto_shrink([false, true]).show(ui, |ui| {
+            let per_row = (((ui.available_width() - 4.0) / 262.0) as usize).max(1);
             for chunk in pairs.chunks(per_row) {
               ui.horizontal_top(|ui| {
                 for (orig, found, bucket) in chunk {
@@ -585,6 +588,7 @@ impl App {
                 }
               });
             }
+            });
         });
     }
 
@@ -636,7 +640,7 @@ impl App {
                     ui.ctx().request_repaint();
                 }
                 let avail = ui.available_width();
-                let per_row = ((avail / 190.0) as usize).clamp(1, 4);
+                let per_row = ((avail / 150.0) as usize).clamp(1, 4);
                 let w = (avail - 10.0 * (per_row as f32 - 1.0) - 1.0) / per_row as f32;
                 let tiles = [
                     (rep.count(Bucket::Duplicates) as f32, Color32::from_rgb(240, 170, 60), tr(l, "Exakte Kopien", "Exact copies"), tr(l, "sicher löschbar", "safe to delete")),
