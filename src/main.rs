@@ -42,6 +42,31 @@ struct Args {
     /// Thoroughness of the content look: 1 fast, 2 normal, 3 thorough / Gründlichkeit: 1 schnell, 2 normal, 3 gründlich
     #[arg(long, default_value_t = 2)]
     detail: u8,
+    /// Sort out technically unusable photos (blurred, shaken, badly exposed, misfires) into rejected/<reason> /
+    /// Unbrauchbare Fotos (unscharf, verwackelt, falsch belichtet, Fehlauslösung) nach aussortiert/<grund> verschieben
+    #[arg(long)]
+    cull: bool,
+    /// Culling strictness: 1 loose, 2 normal, 3 strict / Strenge: 1 locker, 2 normal, 3 streng
+    #[arg(long, default_value_t = 2)]
+    cull_level: u8,
+    /// Only these criteria, comma separated: blur,shake,dark,bright,misfire / Nur diese Kriterien
+    #[arg(long, value_delimiter = ',')]
+    cull_only: Vec<String>,
+    /// Blurred below this sharpness of the sharpest region (default 10) / Unscharf unter dieser Schärfe
+    #[arg(long)]
+    cull_sharp: Option<f32>,
+    /// Underexposed when the brightest 1 % stays below this (0-255, default 45) / Zu dunkel unter diesem Wert
+    #[arg(long)]
+    cull_dark: Option<f32>,
+    /// Overexposed from this share of blown-out pixels (0-1, default 0.5) / Zu hell ab diesem Anteil
+    #[arg(long)]
+    cull_bright: Option<f32>,
+    /// Also move the usable photos, into selected / Auch die brauchbaren Fotos nach verwendet verschieben
+    #[arg(long)]
+    cull_move_kept: bool,
+    /// Do not look for similar images (only exact copies) / Keine ähnlichen Bilder suchen
+    #[arg(long)]
+    no_similar: bool,
     /// Show debug log lines / Detail-Protokoll anzeigen
     #[arg(long)]
     verbose: bool,
@@ -72,7 +97,7 @@ fn main() -> anyhow::Result<()> {
         unsafe {
             FreeConsole();
         }
-        gui::run(a.folder, a.start, a.by_class, Lang::parse(&a.lang)).map_err(|e| anyhow::anyhow!("{e}"))?;
+        gui::run(a.folder, a.start, a.by_class, a.cull, Lang::parse(&a.lang)).map_err(|e| anyhow::anyhow!("{e}"))?;
         return Ok(());
     }
     // Without a terminal (pipe/script) log lines go straight to stderr; otherwise the dashboard shows them.
@@ -102,6 +127,27 @@ fn main() -> anyhow::Result<()> {
     cfg.similar_threshold = a.threshold.min(12);
     cfg.by_class = a.by_class;
     cfg.detail = a.detail.clamp(1, 3);
+    cfg.similar = !a.no_similar;
+    cfg.cull = a.cull;
+    cfg.cull_move_kept = a.cull_move_kept;
+    let mut cs = tidyframe::quality::CullSettings::default().with_strictness(a.cull_level);
+    if !a.cull_only.is_empty() {
+        let on = |k: &str| a.cull_only.iter().any(|x| x.trim().eq_ignore_ascii_case(k));
+        (cs.blur, cs.shake, cs.dark, cs.bright, cs.misfire) = (on("blur"), on("shake"), on("dark"), on("bright"), on("misfire"));
+        if !cs.any() {
+            anyhow::bail!("--cull-only: blur, shake, dark, bright, misfire");
+        }
+    }
+    if let Some(v) = a.cull_sharp {
+        cs.min_sharp = v;
+    }
+    if let Some(v) = a.cull_dark {
+        cs.dark_p99 = v;
+    }
+    if let Some(v) = a.cull_bright {
+        cs.bright_share = v;
+    }
+    cfg.cull_settings = cs;
     let budget = Budget::new(a.limit);
     println!("{}", tidyframe::tr!("Rechenkerne: {} von {} ({} %)", "Cores: {} of {} ({} %)", budget.threads(), budget.cores(), budget.percent()));
     let progress = Arc::new(Progress::default());
@@ -121,8 +167,17 @@ fn main() -> anyhow::Result<()> {
     let rep = result?;
     eprintln!();
     println!("{}", tidyframe::tr!("Gefunden: {}", "Found: {}", rep.scanned));
-    for b in ALL_BUCKETS.into_iter().filter(|b| cfg.by_class || !b.is_subject()) {
+    for b in ALL_BUCKETS.into_iter().filter(|b| (cfg.by_class || !b.is_subject()) && (cfg.cull || *b != Bucket::Rejected) && (cfg.cull_move_kept || *b != Bucket::Selected)) {
         println!("{}: {}", b.dir(cfg.lang), rep.count(b));
+        if b == Bucket::Rejected {
+            let mut by: std::collections::BTreeMap<String, usize> = Default::default();
+            for m in rep.moves.iter().filter(|m| m.bucket == b) {
+                *by.entry(m.group.clone().unwrap_or_default()).or_default() += 1;
+            }
+            for (g, n) in by {
+                println!("  {}/{g}: {n}", b.dir(cfg.lang));
+            }
+        }
     }
     for g in &rep.groups {
         println!("  {}/{}: {}", Bucket::Subjects.dir(cfg.lang), g.name, g.files.len());

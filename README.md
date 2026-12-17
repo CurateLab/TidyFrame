@@ -15,15 +15,17 @@ TidyFrame tidies up a folder of photos (for example an old phone backup) so that
 | **Exact copies** | Same content byte for byte (BLAKE3 hash), no matter the file name. The oldest file (on a tie the one with the shortest path) stays, the copies are moved | `_duplicates_2_delete` / `_duplikate_2_delete` |
 | **Similar images** | Nearly the same picture (perceptual hash): edited, resized or burst shots | `similar_to_review` / `aehnlich_zum_pruefen` |
 | **Broken files** | The image cannot be decoded | `errors` / `fehler` |
+| **Unusable photos** (optional, culling) | Measured, no AI: nowhere sharp (the sharpest region counts, so a subject in focus in front of a deliberately blurred background stays), smeared in one direction (shaken), badly under- or overexposed, misfires (nearly one colour, black, no content). Every verdict with its measured value in the log. You review every photo afterwards | `rejected/<reason>` / `aussortiert/<grund>`, e.g. `aussortiert/unscharf`; the photos you keep after the review: `selected` / `verwendet` |
 | **Content groups** (optional) | A local AI model (CLIP) looks at each image and recognises what it shows. Topics such as documents and receipts, screenshots, food, electronics, people, children, animals, vehicles, nature, beach become groups by themselves when enough photos match them. You decide which groups to keep and how they are called | `subjects/<group>` / `motive/<gruppe>` |
 | Everything else | Unique pictures without a sure group | stays where it is |
 
 How it works for you:
 
 1. **Choose a folder.** Nothing starts by itself.
-2. **Analyze.** TidyFrame only shows what it would do: counts, example pictures (original next to copy) and every decision with its reason in the log. No file is touched.
-3. **Choose the groups.** Tick the content groups you want and rename them if you like (e.g. “documents” → “Receipts 2024”).
-4. **Sort.** The files are moved into the folders. **Nothing is ever deleted**; every move is written to a journal, and “Undo last run” puts everything back.
+2. **Analyze.** A dialog asks what should be judged: similar images, content groups, and which criteria for unusable photos (blurred, shaken, too dark, too bright, misfire) at which strictness (loose, normal, strict). TidyFrame only shows what it would do: counts, example pictures (original next to copy) and every decision with its reason in the log. No file is touched.
+3. **Review** (when unusable photos are searched): every photo as a tile on the left, the chosen one large on the right, each marked with a green tick (keep) or a red cross (sort out). TidyFrame sets the first mark, you decide: arrow keys move, **J** or **Y** keeps, **N** sorts out (both go on to the next photo), Space toggles, a click on the mark switches it. Ctrl + mouse wheel zooms into the photo (the full-size camera preview is loaded), dragging moves it, a double click switches between the whole photo and 100 %. Photos are shown upright (EXIF orientation); the files are not changed. **Finish review** moves the kept photos into `verwendet` and the others into `aussortiert/<grund>`.
+4. **Choose the groups.** Tick the content groups you want and rename them if you like (e.g. “documents” → “Receipts 2024”).
+5. **Sort.** The files are moved into the folders. **Nothing is ever deleted**; every move is written to a journal, and “Undo last run” puts everything back.
 
 More tools:
 
@@ -36,6 +38,7 @@ More tools:
 
 ## Features
 
+- Camera RAW files (Nikon NEF, DNG, ARW, CR2, …): TidyFrame uses the JPEG preview the camera embedded in the file (for a Nikon Z 6II the full 6048×4024 preview); the raw data is never touched.
 - Runs completely offline on your PC: no cloud, no account, no Python. The only network access is “Check for updates”, and only when you click it.
 - Fast in stages: cheap checks first, exact checks only for unclear cases; results are cached, so a second run is quick and an interrupted run continues.
 - AI analysis on the GPU (DirectML, any vendor), with a CPU fallback.
@@ -61,6 +64,10 @@ tidyframe.exe D:\Photos --undo        # undo the last run
 tidyframe.exe D:\Photos --flatten     # dry run: move all photos/videos from subfolders back up
 tidyframe.exe D:\Photos --flatten --apply  # ... and remove the empty subfolders (undo works)
 tidyframe.exe D:\Photos --by-class    # also find content groups (dry run; --apply moves all groups found)
+tidyframe.exe D:\Photos --cull       # also find unusable photos (dry run; reasons and values in the log)
+tidyframe.exe D:\Photos --cull --cull-level 1 --cull-only blur,shake   # loose, only blurred and shaken
+tidyframe.exe D:\Photos --cull --apply --cull-move-kept   # move: unusable → rejected/<reason>, the rest → selected
+tidyframe.exe D:\Photos --gui --start --cull   # GUI: analyse right away and open the review
 tidyframe.exe D:\Photos --limit 50 --lang de --threshold 6 --verbose   # log on stderr
 tidyframe.exe D:\Photos --gui --start --by-class  # open the GUI and analyse right away
 tidyframe.exe --check-update          # ask whether a newer version exists

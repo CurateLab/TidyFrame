@@ -19,6 +19,7 @@ pub fn is_image(p: &Path) -> bool {
         .and_then(|e| e.to_str())
         .map(|e| IMAGE_EXTS.contains(&e.to_ascii_lowercase().as_str()))
         .unwrap_or(false)
+        || crate::raw::is_raw(p)
 }
 
 /// All image files below `root`; our own target folders are skipped.

@@ -57,6 +57,17 @@ pub struct App {
     update_bytes: Arc<std::sync::atomic::AtomicU64>,
     update_download: Arc<Mutex<Option<Result<PathBuf, String>>>>,
     update_downloading: bool,
+    /// Culling: sort out unusable photos, which criteria, how strict (1..3).
+    cull: bool,
+    cull_settings: crate::quality::CullSettings,
+    cull_level: u8,
+    /// Look for similar images.
+    similar_on: bool,
+    /// The "what should be judged?" dialog before an analysis.
+    criteria_open: bool,
+    /// Culling review after the analysis; `review_open` shows it instead of the overview.
+    review: Option<crate::review::Review>,
+    review_open: bool,
 }
 
 impl App {
@@ -99,6 +110,13 @@ impl App {
             update_bytes: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             update_download: Arc::new(Mutex::new(None)),
             update_downloading: false,
+            cull: true,
+            cull_settings: Default::default(),
+            cull_level: 2,
+            similar_on: true,
+            criteria_open: false,
+            review: None,
+            review_open: false,
         }
     }
 
@@ -107,6 +125,8 @@ impl App {
     fn set_folder(&mut self, p: PathBuf) {
         self.folder = Some(p);
         self.report = None;
+        self.review = None;
+        self.review_open = false;
         self.flat_plan = None;
         self.message.clear();
         self.message_ok = false;
@@ -120,12 +140,20 @@ impl App {
         cfg.similar_threshold = self.threshold;
         cfg.by_class = self.by_class;
         cfg.detail = self.detail;
+        cfg.similar = self.similar_on;
+        cfg.cull = self.cull && self.cull_settings.any();
+        cfg.cull_settings = self.cull_settings.with_strictness(self.cull_level);
         // Sorting after an analysis: move exactly its plan, with the groups the user accepted under
         // their names, instead of analysing again. The timeline then only runs the last stage.
         let plan = if self.dry_run { None } else { self.report.as_ref().filter(|r| r.dry_run && self.folder.is_some()).map(|rep| self.chosen_plan(rep)) };
         if let Some(rep) = self.report.as_ref().filter(|_| plan.is_some()) {
             cfg.by_class = rep.by_class;
+            cfg.cull = rep.cull;
         }
+        if plan.is_none() {
+            self.review = None;
+        }
+        self.review_open = false;
         let (budget, progress, result) = (self.budget.clone(), self.progress.clone(), self.result.clone());
         self.running = true;
         self.report = None;
@@ -146,6 +174,10 @@ impl App {
         let mut moves = Vec::new();
         let mut groups = Vec::new();
         for m in &rep.moves {
+            // Culling moves come from the review marks below.
+            if matches!(m.bucket, Bucket::Rejected | Bucket::Selected) {
+                continue;
+            }
             if !m.bucket.is_subject() {
                 moves.push(m.clone());
                 continue;
@@ -162,7 +194,75 @@ impl App {
                 groups.push(pipeline::FoundGroup { name: crate::groups::folder_name(name), files: g.files.clone(), cohesion: g.cohesion });
             }
         }
+        if let Some(rv) = self.review.as_ref().filter(|_| rep.cull) {
+            moves.extend(rv.moves(self.lang));
+        } else {
+            moves.extend(rep.moves.iter().filter(|m| m.bucket == Bucket::Rejected).cloned());
+        }
         (moves, rep.scanned, groups)
+    }
+
+    /// Number of moves "Sort" would make (chosen groups and the review marks included).
+    fn planned_count(&self) -> usize {
+        self.report.as_ref().map(|r| self.chosen_plan(r).0.len()).unwrap_or(0)
+    }
+
+    /// "What should be judged?": shown when "Analyze" is clicked.
+    fn criteria_dialog(&mut self, ctx: &egui::Context) {
+        if !self.criteria_open {
+            return;
+        }
+        let l = self.lang;
+        let mut start = false;
+        let mut close = false;
+        egui::Modal::new(egui::Id::new("criteria")).show(ctx, |ui| {
+            ui.set_width(460.0);
+            ui.label(egui::RichText::new(tr(l, "Was soll bewertet werden?", "What should be judged?")).size(18.0).strong());
+            ui.label(egui::RichText::new(tr(l, "Die Analyse verändert nichts. Danach prüfst du jedes Bild selbst; erst „Prüfung abschließen“ verschiebt.", "The analysis changes nothing. Then you review every photo yourself; only “Finish review” moves files.")).color(theme::MUTED));
+            ui.add_space(8.0);
+            ui.label(egui::RichText::new(tr(l, "AUFRÄUMEN", "TIDY UP")).small().strong().color(theme::MUTED));
+            ui.add_enabled(false, egui::Checkbox::new(&mut true, tr(l, "Exakte Kopien und defekte Dateien (immer)", "Exact copies and broken files (always)")));
+            ui.checkbox(&mut self.similar_on, tr(l, "Ähnliche Bilder (Serien, bearbeitete Fassungen)", "Similar images (bursts, edited versions)"));
+            ui.checkbox(&mut self.by_class, tr(l, "Nach Bildinhalt gruppieren (KI)", "Group by content (AI)"));
+            ui.add_space(8.0);
+            ui.label(egui::RichText::new(tr(l, "UNBRAUCHBARE AUSSORTIEREN", "SORT OUT UNUSABLE PHOTOS")).small().strong().color(theme::MUTED));
+            ui.checkbox(&mut self.cull, egui::RichText::new(tr(l, "Technisch unbrauchbare Fotos suchen", "Find technically unusable photos")).strong());
+            ui.add_enabled_ui(self.cull, |ui| {
+                ui.indent("crit", |ui| {
+                    let s = &mut self.cull_settings;
+                    ui.checkbox(&mut s.blur, tr(l, "Unscharf – nirgends im Bild scharf (gewollt unscharfer Hintergrund zählt nicht)", "Blurred – sharp nowhere (a deliberately blurred background does not count)"));
+                    ui.checkbox(&mut s.shake, tr(l, "Verwackelt – Bewegungsunschärfe in eine Richtung", "Shaken – motion blur in one direction"));
+                    ui.checkbox(&mut s.dark, tr(l, "Stark unterbelichtet", "Badly underexposed"));
+                    ui.checkbox(&mut s.bright, tr(l, "Stark überbelichtet", "Badly overexposed"));
+                    ui.checkbox(&mut s.misfire, tr(l, "Fehlauslösung – fast einfarbig, schwarz, ohne Inhalt", "Misfire – almost one colour, black, no content"));
+                    ui.horizontal(|ui| {
+                        ui.label(tr(l, "Strenge", "Strictness"));
+                        ui.add(egui::Slider::new(&mut self.cull_level, 1..=3).show_value(false));
+                        let name = match self.cull_level { 1 => tr(l, "locker (nur eindeutige Fälle)", "loose (only clear cases)"), 2 => tr(l, "normal", "normal"), _ => tr(l, "streng", "strict") };
+                        ui.label(egui::RichText::new(name).strong().color(theme::ACCENT));
+                    });
+                });
+            });
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if theme::primary_button(ui, true, tr(l, "Analyse starten", "Start analysis")).clicked() {
+                    start = true;
+                }
+                if ui.button(tr(l, "Abbrechen", "Cancel")).clicked() {
+                    close = true;
+                }
+            });
+        });
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            close = true;
+        }
+        if start {
+            self.criteria_open = false;
+            self.dry_run = true;
+            self.start();
+        } else if close {
+            self.criteria_open = false;
+        }
     }
 
     /// Round gauge; the colour changes with the load (green → yellow → red). Inner arc: TidyFrame's share.
@@ -285,15 +385,20 @@ fn open_in_explorer(p: &std::path::Path) -> Result<(), String> {
 /// by its own share, a pulsing head marks the position. Stages that do not run are left out.
 /// Progress beam over the stages of a run. `waiting`: the analysis is finished and only the last
 /// stage ("Move", i.e. "Sort") is still open; nothing runs, so nothing pulses.
-fn timeline(ui: &mut egui::Ui, step: Step, frac: f32, by_class: bool, moving: bool, waiting: bool, l: Lang) {
+fn timeline(ui: &mut egui::Ui, step: Step, frac: f32, by_class: bool, cull: bool, moving: bool, waiting: bool, l: Lang) {
     let mut stages: Vec<(&[Step], &str)> = vec![
         (&[Step::Scan], tr(l, "Suchen", "Scan")),
         (&[Step::Quick], tr(l, "Schnell", "Quick")),
         (&[Step::Exact], tr(l, "Inhalt", "Content")),
         (&[Step::Decode], tr(l, "Bild", "Image")),
+    ];
+    if cull {
+        stages.push((&[Step::Cull], tr(l, "Qualität", "Quality")));
+    }
+    stages.extend::<[(&[Step], &str); 1]>([
         // The fine check runs inside the plan, so both share one point.
         (&[Step::Refine, Step::Plan], tr(l, "Fein + Plan", "Fine + plan")),
-    ];
+    ]);
     if by_class {
         stages.push((&[Step::Classify], tr(l, "Gruppen", "Content groups")));
     }
@@ -522,6 +627,13 @@ impl eframe::App for App {
                 Ok(rep) => {
                     if rep.dry_run {
                         self.group_choice = rep.groups.iter().map(|g| (true, g.name.clone())).collect();
+                        // Culling: straight into the review.
+                        if rep.cull && !rep.review.is_empty() {
+                            self.review = Some(crate::review::Review::new(ctx, rep.review.clone()));
+                            self.review_open = true;
+                        }
+                    } else {
+                        self.review = None;
                     }
                     self.report = Some(rep);
                     self.report_at = Some(Instant::now());
@@ -540,6 +652,7 @@ impl eframe::App for App {
             Step::Quick => tr(l, "Stufe 1: Schnellprüfung", "Stage 1: quick check"),
             Step::Exact => tr(l, "Stufe 2: Inhalt vergleichen", "Stage 2: compare content"),
             Step::Decode => tr(l, "Stufe 3: Bilder grob prüfen", "Stage 3: coarse image check"),
+            Step::Cull => tr(l, "Unbrauchbare suchen", "Finding unusable photos"),
             Step::Refine => tr(l, "Stufe 4: unklare Fälle fein prüfen", "Stage 4: fine check of unclear cases"),
             Step::Plan => tr(l, "Planen", "Planning"),
             Step::Classify => tr(l, "Stufe 5: Bildinhalte erkennen", "Stage 5: look at the image content"),
@@ -609,7 +722,21 @@ impl eframe::App for App {
                     self.log_panel(ui);
                 });
         }
+        self.criteria_dialog(ctx);
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::same(16))).show(ctx, |ui| {
+            if self.review_open && !self.running {
+                if let Some(rv) = self.review.as_mut() {
+                    match rv.show(ui, l) {
+                        crate::review::Action::Close => self.review_open = false,
+                        crate::review::Action::Finish => {
+                            self.dry_run = false;
+                            self.start();
+                        }
+                        crate::review::Action::None => {}
+                    }
+                    return;
+                }
+            }
             if ui.available_width() >= 820.0 {
                 // Wide: two docked columns, each scrolls on its own (no gap on the left).
                 ui.columns(2, |cols| {
@@ -637,24 +764,21 @@ impl App {
         } else {
             // Two steps: first analysis (changes nothing), then sorting (moves into the folders).
             // Count without the content groups the user did not accept.
-            let n = self
-                .report
-                .as_ref()
-                .map(|r| {
-                    let other = r.moves.iter().filter(|m| !m.bucket.is_subject()).count();
-                    let chosen: usize = r.groups.iter().zip(&self.group_choice).filter(|(_, c)| c.0).map(|(g, _)| g.files.len()).sum();
-                    other + chosen
-                })
-                .unwrap_or(0);
+            let n = self.planned_count();
             let can_sort = self.report.as_ref().map(|r| r.dry_run).unwrap_or(false) && n > 0;
             let sort_label = if can_sort { format!("{} ({n})", tr(l, "Sortieren", "Sort")) } else { tr(l, "Sortieren", "Sort").to_string() };
             if theme::primary_button(ui, can_sort, &sort_label).on_hover_text(tr(l, "Verschiebt die gefundenen Dateien in die Ordner. Es wird nichts gelöscht.", "Moves the findings into the folders. Nothing is deleted.")).clicked() {
                 self.dry_run = false;
                 self.start();
             }
+            if let Some(rv) = self.review.as_ref().filter(|_| !self.review_open && can_sort) {
+                let (k, o) = rv.counts();
+                if ui.button(format!("{} ({k} / {o})", tr(l, "Prüfen", "Review"))).on_hover_text(tr(l, "Zurück zur Prüfansicht (behalten / aussortiert): jedes Bild markieren.", "Back to the review (kept / sorted out): mark every photo.")).clicked() {
+                    self.review_open = true;
+                }
+            }
             if ui.add_enabled(self.folder.is_some(), egui::Button::new(tr(l, "Analysieren", "Analyze"))).clicked() {
-                self.dry_run = true;
-                self.start();
+                self.criteria_open = true;
             }
         }
         ui.selectable_value(&mut self.lang, Lang::En, "EN");
@@ -1081,14 +1205,15 @@ impl App {
                     ui.label(egui::RichText::new(format!("{:.0} %", p.percent())).monospace().size(18.0).strong());
                     ui.label(format!("{done}/{total} · {:.1} {} · {} {}", p.rate(), tr(l, "Bilder/s", "images/s"), tr(l, "Restzeit", "ETA"), eta));
                 });
-                timeline(ui, p.step(), p.percent() / 100.0, self.by_class, !self.dry_run, false, l);
+                timeline(ui, p.step(), p.percent() / 100.0, self.by_class, self.cull, !self.dry_run, false, l);
                 ui.label(egui::RichText::new(p.current.lock().unwrap().clone()).small().color(theme::MUTED));
             });
             ui.add_space(10.0);
         } else if let Some(rep) = &self.report {
             // The finished run keeps its timeline: what already ran is ticked; after an analysis
             // "Move" (= "Sort") is shown as still open.
-            let (by_class, dry, scanned, n) = (rep.by_class, rep.dry_run, rep.scanned, rep.moves.len());
+            let (by_class, cull, dry, scanned) = (rep.by_class, rep.cull, rep.dry_run, rep.scanned);
+            let n = if dry { self.planned_count() } else { rep.moves.len() };
             theme::card(ui, tr(l, "Fortschritt", "Progress"), |ui| {
                 let head = if dry { tr(l, "Analyse fertig", "Analysis done") } else { tr(l, "Fertig", "Done") };
                 let line = if !dry {
@@ -1102,7 +1227,7 @@ impl App {
                     ui.label(egui::RichText::new(head).size(18.0).strong());
                     ui.label(line);
                 });
-                timeline(ui, Step::Done, 1.0, by_class, true, dry && n > 0, l);
+                timeline(ui, Step::Done, 1.0, by_class, cull, true, dry && n > 0, l);
             });
             ui.add_space(10.0);
         } else {
@@ -1117,7 +1242,7 @@ impl App {
                     };
                     ui.label(line);
                 });
-                timeline(ui, Step::Idle, 0.0, self.by_class, true, false, l);
+                timeline(ui, Step::Idle, 0.0, self.by_class, self.cull, true, false, l);
             });
             ui.add_space(10.0);
         }
@@ -1192,7 +1317,18 @@ impl App {
                     tr(l, "Gruppen", "Groups"),
                     tr(l, "motive/…", "subjects/…"),
                 )];
-                let tiles: Vec<_> = tiles.into_iter().chain(subject_tiles.into_iter().filter(|_| rep.by_class)).collect();
+                let (rejected, selected) = match (&self.review, rep.dry_run) {
+                    (Some(rv), true) => {
+                        let (k, o) = rv.counts();
+                        (o, k)
+                    }
+                    _ => (rep.count(Bucket::Rejected), rep.count(Bucket::Selected)),
+                };
+                let cull_tiles = [
+                    (Some(Bucket::Rejected), rejected as f32, Color32::from_rgb(225, 70, 70), tr(l, "Aussortiert", "Rejected"), tr(l, "unbrauchbar", "unusable")),
+                    (Some(Bucket::Selected), selected as f32, Color32::from_rgb(60, 190, 90), tr(l, "Verwendet", "Selected"), tr(l, "brauchbar", "usable")),
+                ];
+                let tiles: Vec<_> = tiles.into_iter().chain(subject_tiles.into_iter().filter(|_| rep.by_class)).chain(cull_tiles.into_iter().filter(|_| rep.cull)).collect();
                 let tip = tr(l, "Klicken: Ordner im Explorer öffnen", "Click to open the folder in Explorer");
                 for row in tiles.chunks(per_row) {
                     ui.horizontal(|ui| {
@@ -1249,8 +1385,8 @@ impl App {
     }
 }
 
-/// Opens the window. `by_class` and `lang` come from the command line (`--by-class`, `--lang`).
-pub fn run(folder: Option<PathBuf>, autostart: bool, by_class: bool, lang: Lang) -> eframe::Result<()> {
+/// Opens the window. `by_class`, `cull` and `lang` come from the command line (`--by-class`, `--cull`, `--lang`).
+pub fn run(folder: Option<PathBuf>, autostart: bool, by_class: bool, cull: bool, lang: Lang) -> eframe::Result<()> {
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1000.0, 640.0])
@@ -1259,7 +1395,7 @@ pub fn run(folder: Option<PathBuf>, autostart: bool, by_class: bool, lang: Lang)
             .with_icon(window_icon()),
         ..Default::default()
     };
-    eframe::run_native(concat!("TidyFrame ", env!("CARGO_PKG_VERSION")), opts, Box::new(move |cc| { crate::theme::apply(&cc.egui_ctx); Ok(Box::new({ let mut a = App::new(folder.clone()); a.autostart = autostart; a.by_class |= by_class; a.lang = lang; a })) }))
+    eframe::run_native(concat!("TidyFrame ", env!("CARGO_PKG_VERSION")), opts, Box::new(move |cc| { crate::theme::apply(&cc.egui_ctx); Ok(Box::new({ let mut a = App::new(folder.clone()); a.autostart = autostart; a.by_class |= by_class; a.cull |= cull; a.lang = lang; a })) }))
 }
 
 /// Window and taskbar icon (the same file that is embedded into the EXE).

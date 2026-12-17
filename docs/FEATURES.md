@@ -19,6 +19,10 @@ Status: ✅ available (v0.2) · 🔜 planned v0.3 · 💡 idea
 | Hash cache, resumable | ✅ | `.tidyframe/` in the target folder |
 | English/German (UI and folder names) | ✅ | |
 | Automatic content groups (CLIP via ONNX Runtime), chosen and renamed in a dialog after the analysis | ✅ | 0.3.0; `--by-class` / GUI switch; the model ships with the installer, not in the repo |
+| Sort out unusable photos (culling): blurred (sharpest region, so bokeh stays), shaken (directional smear), badly under-/overexposed, misfires; criteria and strictness selectable, reason and measured value in the log | ✅ | 0.4.0; `--cull`, `--cull-level`, `--cull-only`; dialog before the analysis |
+| Review view: tiles plus a large view, green tick / red cross per photo, J/Y keep, N sort out, arrow keys, Ctrl + wheel zoom up to full resolution, photos upright; “Finish review” moves into `verwendet` / `aussortiert/<grund>` | ✅ | 0.4.0; images decoded in the background, small previews cached in `.tidyframe/thumbs` |
+| Camera RAW (NEF, DNG, ARW, CR2, …) via the embedded JPEG preview | ✅ | 0.4.0; also for duplicates, similar images and content groups; RAW + JPEG of the same shot are never “similar” |
+| Closed eyes, facial expression | 💡 | needs a face and eye model, see roadmap |
 | Topics via CLIP | 🔜 | local, offline |
 | HEIC decoding without the Windows extension | 🔜 | until then only hash duplicates |
 | GPU inference (DirectML, any vendor; CPU fallback) | ✅ | 0.2.5; the AI stage about 5× faster on a GTX 1060 |
@@ -34,5 +38,7 @@ Status: ✅ available (v0.2) · 🔜 planned v0.3 · 💡 idea
 | Exact duplicates, safe to delete | `_duplicates_2_delete` | `_duplikate_2_delete` |
 | Similar, review yourself | `similar_to_review` | `aehnlich_zum_pruefen` |
 | Broken | `errors` | `fehler` |
+| Unusable (culling), by reason | `rejected/blurred`, `rejected/shaken`, `rejected/too_dark`, `rejected/too_bright`, `rejected/misfire`, `rejected/by_hand` | `aussortiert/unscharf`, `aussortiert/verwackelt`, `aussortiert/zu_dunkel`, `aussortiert/zu_hell`, `aussortiert/fehlausloesung`, `aussortiert/manuell` |
+| Kept after the review | `selected` | `verwendet` |
 | Content groups (optional) | `subjects/<group>`, e.g. `subjects/documents`, `subjects/food` | `motive/<gruppe>`, e.g. `motive/dokumente`, `motive/essen` |
 | Topics | `topics/<name>` | `themen/<Name>` |

@@ -66,6 +66,7 @@ fn step_name(s: Step) -> &'static str {
         Step::Quick => tr("Stufe 1: Schnellprüfung", "Stage 1: quick check"),
         Step::Exact => tr("Stufe 2: Inhalt vergleichen", "Stage 2: compare content"),
         Step::Decode => tr("Stufe 3: Bilder grob prüfen", "Stage 3: coarse image check"),
+        Step::Cull => tr("Unbrauchbare suchen", "Finding unusable photos"),
         Step::Refine => tr("Stufe 4: unklare Fälle fein prüfen", "Stage 4: fine check of unclear cases"),
         Step::Plan => tr("Planen", "Planning"),
         Step::Classify => tr("Stufe 5: Motive erkennen", "Stage 5: detect subjects"),
