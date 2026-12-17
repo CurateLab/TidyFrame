@@ -899,7 +899,7 @@ impl App {
 
     fn header_controls(&mut self, ui: &mut egui::Ui) {
         let l = self.lang;
-        self.main_actions(ui, true);
+        // Analyze / Sort live in the folder panel only (one place, next to the folder).
         ui.selectable_value(&mut self.lang, Lang::En, "EN");
         ui.selectable_value(&mut self.lang, Lang::De, "DE");
         ui.checkbox(&mut self.show_log, tr(l, "Protokoll", "Log"));
