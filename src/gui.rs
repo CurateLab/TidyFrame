@@ -632,7 +632,7 @@ impl App {
     fn run_buttons(&mut self, ui: &mut egui::Ui) {
         let l = self.lang;
         if self.running {
-            if ui.button(tr(l, "Abbrechen", "Cancel")).clicked() {
+            if theme::action_button(ui, true, false, tr(l, "Abbrechen", "Cancel")).clicked() {
                 self.progress.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
             }
         } else {
@@ -648,12 +648,12 @@ impl App {
                 })
                 .unwrap_or(0);
             let can_sort = self.report.as_ref().map(|r| r.dry_run).unwrap_or(false) && n > 0;
-            if ui.add_enabled(self.folder.is_some(), egui::Button::new(tr(l, "Analysieren", "Analyze"))).clicked() {
+            if theme::action_button(ui, self.folder.is_some(), !can_sort, tr(l, "Analysieren", "Analyze")).clicked() {
                 self.dry_run = true;
                 self.start();
             }
             let sort_label = if can_sort { format!("{} ({n})", tr(l, "Sortieren", "Sort")) } else { tr(l, "Sortieren", "Sort").to_string() };
-            if theme::primary_button(ui, can_sort, &sort_label).on_hover_text(tr(l, "Verschiebt die gefundenen Dateien in die Ordner. Es wird nichts gelöscht.", "Moves the findings into the folders. Nothing is deleted.")).clicked() {
+            if theme::action_button(ui, can_sort, true, &sort_label).on_hover_text(tr(l, "Verschiebt die gefundenen Dateien in die Ordner. Es wird nichts gelöscht.", "Moves the findings into the folders. Nothing is deleted.")).clicked() {
                 self.dry_run = false;
                 self.start();
             }
@@ -773,12 +773,12 @@ impl App {
         let l = self.lang;
         theme::card(ui, tr(l, "Ordner und Optionen", "Folder and options"), |ui| {
             ui.horizontal_wrapped(|ui| {
-                if ui.add_enabled(!self.running, egui::Button::new(tr(l, "Ordner wählen …", "Choose folder …"))).clicked() {
+                if theme::action_button(ui, !self.running, self.folder.is_none(), tr(l, "Ordner wählen …", "Choose folder …")).clicked() {
                     if let Some(p) = rfd::FileDialog::new().pick_folder() {
                         self.set_folder(p);
                     }
                 }
-                if ui.add_enabled(!self.running && self.folder.is_some(), egui::Button::new(tr(l, "Letzten Lauf rückgängig", "Undo last run"))).clicked() {
+                if theme::action_button(ui, !self.running && self.folder.is_some(), false, tr(l, "Letzten Lauf rückgängig", "Undo last run")).clicked() {
                     let res = execute::undo_last(self.folder.as_ref().unwrap());
                     self.message_ok = res.is_ok();
                     self.message = match res {
@@ -787,7 +787,7 @@ impl App {
                     };
                     self.report = None;
                 }
-                if ui.add_enabled(!self.running && self.folder.is_some(), egui::Button::new(tr(l, "Alles in Root verschieben …", "Move all to root …")))
+                if theme::action_button(ui, !self.running && self.folder.is_some(), false, tr(l, "Alles in Root verschieben …", "Move all to root …"))
                     .on_hover_text(tr(l, "Holt alle Fotos und Videos aus allen Unterordnern (auch motive/…, aehnlich_pruefen, eigene Ordner) direkt in diesen Ordner und entfernt danach leere Unterordner. Andere Dateien und versteckte Ordner bleiben. So kann neu sortiert werden. Rückgängig möglich.", "Moves every photo and video from all subfolders (also subjects/…, similar_to_review, your own folders) directly into this folder, then removes empty subfolders (other files and hidden folders stay), so you can sort again from scratch. Can be undone."))
                     .clicked()
                 {
@@ -860,7 +860,7 @@ impl App {
             }
             ui.add_space(4.0);
             if ui
-                .horizontal(|ui| ui.add_enabled(!self.running, egui::Button::new(tr(l, "↺ Standardwerte", "↺ Reset to defaults"))))
+                .horizontal(|ui| theme::action_button(ui, !self.running, false, tr(l, "↺ Standardwerte", "↺ Reset to defaults")))
                 .inner
                 .on_hover_text(tr(l, "Setzt Ähnlichkeit, Gruppen, Analysetiefe und die CPU-/RAM-/GPU-Grenzen auf die Standardwerte zurück.", "Sets similarity, groups, analysis depth and the CPU/RAM/GPU limits back to their defaults."))
                 .clicked()
@@ -887,10 +887,10 @@ impl App {
                 });
                 let items: Vec<_> = items.into_iter().enumerate().filter(|(i, _)| self.chart_show[*i]).collect();
                 ui.horizontal_top(|ui| {
-                // Spread the gauges evenly over the room left of the sliders.
-                let room = ui.available_width() - SLIDERS - 16.0;
+                // Gauges and the slider block share the width with equal gaps between them.
+                ui.spacing_mut().item_spacing.x = 0.0;
                 let cols = per_row.min(items.len().max(1)) as f32;
-                let gap = ((room - cols * 108.0) / cols).clamp(8.0, 80.0);
+                let gap = ((ui.available_width() - cols * 108.0 - SLIDERS) / cols).max(8.0);
                 ui.vertical(|ui| {
                     for chunk in items.chunks(per_row) {
                         ui.horizontal_top(|ui| {
@@ -904,13 +904,11 @@ impl App {
                     }
                 });
                 // Sliders sit at the right edge.
-                let rest = ui.available_width() - SLIDERS;
-                if rest > 0.0 {
-                    ui.add_space(rest);
-                }
+                ui.add_space(gap);
                 ui.vertical(|ui| {
                     ui.set_width(SLIDERS);
-                    ui.spacing_mut().slider_width = 190.0;
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.spacing_mut().slider_width = 180.0;
                     ui.label(egui::RichText::new(tr(l, "TidyFrame darf verwenden", "TidyFrame may use").to_uppercase()).small().color(theme::MUTED).strong());
                     ui.horizontal_wrapped(|ui| {
                         ui.label("CPU");

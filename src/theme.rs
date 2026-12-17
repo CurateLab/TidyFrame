@@ -61,6 +61,17 @@ pub fn primary_button(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Res
     )
 }
 
+/// One size for every action button. `next` highlights the step the user should take now;
+/// a disabled button is always quiet, so it never looks clickable.
+pub fn action_button(ui: &mut egui::Ui, enabled: bool, next: bool, text: &str) -> egui::Response {
+    let b = if next && enabled {
+        egui::Button::new(egui::RichText::new(text).strong().color(Color32::from_rgb(8, 30, 26))).fill(ACCENT)
+    } else {
+        egui::Button::new(egui::RichText::new(text).strong()).fill(Color32::from_rgb(44, 48, 57)).stroke(Stroke::new(1.0_f32, BORDER))
+    };
+    ui.add_enabled(enabled, b.min_size(egui::vec2(150.0, 30.0)))
+}
+
 /// Large on/off slide switch with a label and ON/OFF text; the whole row is clickable.
 pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str, on_text: &str, off_text: &str) -> egui::Response {
     let resp = ui
