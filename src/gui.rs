@@ -855,7 +855,7 @@ impl App {
     fn main_actions(&mut self, ui: &mut egui::Ui, rtl: bool) {
         let l = self.lang;
         if self.running {
-            if ui.button(tr(l, "Abbrechen", "Cancel")).clicked() {
+            if theme::secondary_button(ui, true, tr(l, "Abbrechen", "Cancel")).clicked() {
                 self.progress.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
             }
             return;
@@ -871,8 +871,10 @@ impl App {
         for k in order {
             match k {
                 0 => {
-                    if ui.add_enabled(self.folder.is_some(), egui::Button::new(tr(l, "Analysieren", "Analyze")))
-                        .on_hover_text(tr(l, "Wählt die Kriterien und sieht alle Bilder an. Verändert nichts.", "Choose the criteria and look at every photo. Changes nothing."))
+                    // The next step is highlighted: Analyze until there is a result, then Sort.
+                    let label = tr(l, "Analysieren", "Analyze");
+                    let b = if can_sort { theme::secondary_button(ui, self.folder.is_some(), label) } else { theme::primary_button(ui, self.folder.is_some(), label) };
+                    if b.on_hover_text(tr(l, "Wählt die Kriterien und sieht alle Bilder an. Verändert nichts.", "Choose the criteria and look at every photo. Changes nothing."))
                         .clicked()
                     {
                         self.criteria_open = true;
@@ -881,14 +883,15 @@ impl App {
                 1 => {
                     if let Some(rv) = self.review.as_ref().filter(|_| !self.review_open && can_sort) {
                         let (k, o) = rv.counts();
-                        if ui.button(format!("{} ({k} / {o})", tr(l, "Prüfen", "Review"))).on_hover_text(tr(l, "Zurück zur Prüfansicht (behalten / aussortiert): jedes Bild markieren.", "Back to the review (kept / sorted out): mark every photo.")).clicked() {
+                        if theme::secondary_button(ui, true, &format!("{} ({k} / {o})", tr(l, "Prüfen", "Review"))).on_hover_text(tr(l, "Zurück zur Prüfansicht (behalten / aussortiert): jedes Bild markieren.", "Back to the review (kept / sorted out): mark every photo.")).clicked() {
                             self.review_open = true;
                         }
                     }
                 }
                 _ => {
                     let sort_label = if can_sort { format!("{} ({n})", tr(l, "Sortieren", "Sort")) } else { tr(l, "Sortieren", "Sort").to_string() };
-                    if theme::primary_button(ui, can_sort, &sort_label).on_hover_text(tr(l, "Verschiebt die gefundenen Dateien in die Ordner. Es wird nichts gelöscht.", "Moves the findings into the folders. Nothing is deleted.")).clicked() {
+                    let b = if can_sort { theme::primary_button(ui, true, &sort_label) } else { theme::secondary_button(ui, false, &sort_label) };
+                    if b.on_hover_text(tr(l, "Verschiebt die gefundenen Dateien in die Ordner. Es wird nichts gelöscht.", "Moves the findings into the folders. Nothing is deleted.")).clicked() {
                         self.dry_run = false;
                         self.start();
                     }
@@ -1002,7 +1005,7 @@ impl App {
         theme::card(ui, tr(l, "Ordner und Optionen", "Folder and options"), |ui| {
             // 1. Folder
             ui.horizontal_wrapped(|ui| {
-                if ui.add_enabled(!self.running, egui::Button::new(tr(l, "Ordner wählen …", "Choose folder …"))).clicked() {
+                if theme::secondary_button(ui, !self.running, tr(l, "Ordner wählen …", "Choose folder …")).clicked() {
                     if let Some(p) = rfd::FileDialog::new().pick_folder() {
                         self.set_folder(p);
                     }
@@ -1015,7 +1018,6 @@ impl App {
             // 2. What happens: analyze, review, sort – right below the folder, no trip to the header.
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().button_padding = Vec2::new(14.0, 6.0);
                 self.main_actions(ui, false);
             });
             ui.add_space(6.0);
@@ -1046,7 +1048,7 @@ impl App {
             // 4. Repair: undo, move everything back up
             ui.label(egui::RichText::new(tr(l, "ZURÜCK", "UNDO")).small().strong().color(theme::MUTED));
             ui.horizontal_wrapped(|ui| {
-                if ui.add_enabled(!self.running && self.folder.is_some(), egui::Button::new(tr(l, "Letzten Lauf rückgängig", "Undo last run"))).clicked() {
+                if theme::secondary_button(ui, !self.running && self.folder.is_some(), tr(l, "Letzten Lauf rückgängig", "Undo last run")).clicked() {
                     let res = execute::undo_last(self.folder.as_ref().unwrap());
                     self.message_ok = res.is_ok();
                     self.message = match res {
@@ -1055,7 +1057,7 @@ impl App {
                     };
                     self.report = None;
                 }
-                if ui.add_enabled(!self.running && self.folder.is_some(), egui::Button::new(tr(l, "Alles in Root verschieben …", "Move all to root …")))
+                if theme::secondary_button(ui, !self.running && self.folder.is_some(), tr(l, "Alles in Root verschieben …", "Move all to root …"))
                     .on_hover_text(tr(l, "Holt alle Fotos und Videos aus allen Unterordnern (auch motive/…, aehnlich_pruefen, eigene Ordner) direkt in diesen Ordner und entfernt danach leere Unterordner. Andere Dateien und versteckte Ordner bleiben. So kann neu sortiert werden. Rückgängig möglich.", "Moves every photo and video from all subfolders (also subjects/…, similar_to_review, your own folders) directly into this folder, then removes empty subfolders (other files and hidden folders stay), so you can sort again from scratch. Can be undone."))
                     .clicked()
                 {

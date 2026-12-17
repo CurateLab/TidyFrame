@@ -61,6 +61,17 @@ pub fn primary_button(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Res
     )
 }
 
+/// Action button with the same size as `primary_button`, but quiet: for the step that is not next.
+pub fn secondary_button(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response {
+    ui.add_enabled(
+        enabled,
+        egui::Button::new(egui::RichText::new(text).strong())
+            .fill(Color32::from_rgb(44, 48, 57))
+            .stroke(Stroke::new(1.0_f32, BORDER))
+            .min_size(egui::vec2(120.0, 30.0)),
+    )
+}
+
 /// Large on/off slide switch with a label and ON/OFF text; the whole row is clickable.
 pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str, on_text: &str, off_text: &str) -> egui::Response {
     let resp = ui
