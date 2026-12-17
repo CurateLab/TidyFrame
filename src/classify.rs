@@ -1,7 +1,7 @@
-//! Stufe 5: Motiv erkennen (Menschen, Tiere, Fahrzeuge, Essen) mit YOLOX-S über ONNX Runtime.
+//! Stage 5: detect the subject (people, animals, vehicles, food) with YOLOX-S via ONNX Runtime.
 //!
-//! Das Modell (`yolox_s.onnx`, Apache-2.0) liegt nicht im Repo, sondern neben der EXE in `models/`
-//! (Installer) oder wird mit `tools/fetch_model.ps1` geholt. Fehlt es, wird die Stufe übersprungen.
+//! The model (`yolox_s.onnx`, Apache-2.0) is not in the repo; it sits next to the EXE in `models/`
+//! (installer) or is fetched with `tools/fetch_model.ps1`. If it is missing, the stage is skipped.
 use crate::config::Bucket;
 use anyhow::{anyhow, Result};
 use image::imageops::FilterType;
@@ -9,17 +9,17 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 pub const MODEL_FILE: &str = "yolox_s.onnx";
-/// ONNX Runtime (MIT), wird erst beim Start der Stufe geladen.
+/// ONNX Runtime (MIT), loaded only when the stage starts.
 pub const RUNTIME_FILE: &str = if cfg!(windows) { "onnxruntime.dll" } else { "libonnxruntime.so" };
-/// Eingangsgröße des Modells (quadratisch).
+/// Model input size (square).
 const SIZE: u32 = 640;
-/// Personen: niedrige Schwelle, hoher Recall (Fehlalarme sind ok, siehe S-05).
+/// People: low threshold, high recall (false positives are fine, see S-05).
 const PERSON_MIN: f32 = 0.30;
-/// Andere Gruppen: Mindest-Wert und Mindest-Fläche, damit ein kleines Auto im Hintergrund kein „Fahrzeug-Foto“ macht.
+/// Other groups: minimum score and minimum area, so a small car in the background does not make a "vehicle photo".
 const OTHER_MIN: f32 = 0.45;
 const OTHER_MIN_AREA: f32 = 0.02;
 
-/// Motiv eines Bildes; `Other` = nichts Eindeutiges erkannt (bleibt liegen).
+/// Subject of an image; `Other` = nothing clear detected (stays where it is).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Subject {
     People,
@@ -43,7 +43,7 @@ impl Subject {
     }
 }
 
-/// COCO-80-Klassenindex → Motiv-Gruppe.
+/// COCO-80 class index → subject group.
 pub fn coco_group(id: usize) -> Subject {
     match id {
         0 => Subject::People,
@@ -54,7 +54,7 @@ pub fn coco_group(id: usize) -> Subject {
     }
 }
 
-/// Ein Treffer: COCO-Klasse, Wert (0..1), Flächenanteil am Bild (0..1).
+/// One detection: COCO class, score (0..1), share of the image area (0..1).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Det {
     pub class: usize,
@@ -62,8 +62,8 @@ pub struct Det {
     pub area: f32,
 }
 
-/// Entscheidet das Motiv eines Bildes aus seinen Treffern.
-/// Eine Person reicht (hoher Recall); sonst gewinnt die Gruppe mit dem höchsten Wert, wenn sie groß genug im Bild ist.
+/// Decides the subject of an image from its detections.
+/// One person is enough (high recall); otherwise the group with the highest score wins if it is large enough in the image.
 pub fn decide(dets: &[Det]) -> Subject {
     if dets.iter().any(|d| coco_group(d.class) == Subject::People && d.score >= PERSON_MIN) {
         return Subject::People;
@@ -77,7 +77,7 @@ pub fn decide(dets: &[Det]) -> Subject {
         .unwrap_or(Subject::Other)
 }
 
-/// Sucht eine Datei in `models/` neben der EXE, dann in `models/` im Projekt (Entwicklung).
+/// Looks for a file in `models/` next to the EXE, then in `models/` in the project (development).
 fn find_in_models(name: &str) -> Option<PathBuf> {
     let exe_dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
     [exe_dir.join("models"), PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("models")]
@@ -86,7 +86,7 @@ fn find_in_models(name: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// Modell: `TIDYFRAME_MODEL`, sonst `models/yolox_s.onnx`.
+/// Model: `TIDYFRAME_MODEL`, otherwise `models/yolox_s.onnx`.
 pub fn find_model() -> Option<PathBuf> {
     match std::env::var_os("TIDYFRAME_MODEL").map(PathBuf::from) {
         Some(p) => p.is_file().then_some(p),
@@ -94,7 +94,7 @@ pub fn find_model() -> Option<PathBuf> {
     }
 }
 
-/// ONNX Runtime: `ORT_DYLIB_PATH`, sonst `models/onnxruntime.dll`.
+/// ONNX Runtime: `ORT_DYLIB_PATH`, otherwise `models/onnxruntime.dll`.
 pub fn find_runtime() -> Option<PathBuf> {
     match std::env::var_os("ORT_DYLIB_PATH").map(PathBuf::from) {
         Some(p) => p.is_file().then_some(p),
@@ -102,7 +102,7 @@ pub fn find_runtime() -> Option<PathBuf> {
     }
 }
 
-/// Wo Modell und Runtime hingehören (für die Meldung, wenn sie fehlen).
+/// Where the model and runtime belong (for the message when they are missing).
 pub fn models_hint() -> PathBuf {
     std::env::current_exe()
         .ok()
@@ -110,8 +110,8 @@ pub fn models_hint() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("models"))
 }
 
-/// Letterbox auf 640×640 (grau 114), BGR, CHW, Werte 0..255 – so erwartet es das offizielle YOLOX-ONNX.
-/// Gibt die Eingabe und den Skalierungsfaktor zurück.
+/// Letterbox to 640×640 (gray 114), BGR, CHW, values 0..255 – as the official YOLOX ONNX expects.
+/// Returns the input and the scale factor.
 pub fn preprocess(img: &image::DynamicImage) -> (Vec<f32>, f32) {
     let (w, h) = (img.width().max(1), img.height().max(1));
     let r = (SIZE as f32 / w as f32).min(SIZE as f32 / h as f32);
@@ -128,7 +128,7 @@ pub fn preprocess(img: &image::DynamicImage) -> (Vec<f32>, f32) {
     (out, r)
 }
 
-/// Wertet die Rohausgabe [N, 85] aus (Gitter-Dekodierung für Strides 8/16/32).
+/// Evaluates the raw output [N, 85] (grid decoding for strides 8/16/32).
 pub fn postprocess(raw: &[f32], ratio: f32, img_w: u32, img_h: u32) -> Vec<Det> {
     const NC: usize = 85;
     let img_area = (img_w.max(1) as f32) * (img_h.max(1) as f32);
@@ -159,13 +159,13 @@ pub fn postprocess(raw: &[f32], ratio: f32, img_w: u32, img_h: u32) -> Vec<Det> 
     dets
 }
 
-/// Hält eine ONNX-Runtime-Sitzung; `run` braucht `&mut`, darum eine Sitzung pro Arbeiter.
+/// Holds an ONNX Runtime session; `run` needs `&mut`, hence one session per worker.
 pub struct Detector {
     session: ort::session::Session,
     pub gpu: bool,
 }
 
-/// Einmalige ONNX-Runtime-Umgebung für alle Sitzungen; lädt die DLL beim ersten Aufruf.
+/// One-time ONNX Runtime environment for all sessions; loads the DLL on the first call.
 fn env() -> Result<&'static ort::environment::Environment> {
     static ENV: std::sync::OnceLock<std::result::Result<ort::environment::Environment, String>> = std::sync::OnceLock::new();
     ENV.get_or_init(|| {
@@ -213,7 +213,7 @@ impl Detector {
     }
 }
 
-/// Bild laden (verkleinert ist genug) und Motiv bestimmen.
+/// Loads the image (downscaled is enough) and determines the subject.
 pub fn classify_file(det: &mut Detector, path: &Path) -> Option<Subject> {
     let bytes = std::fs::read(path).ok()?;
     let img = image::load_from_memory(&bytes).ok()?;
@@ -247,7 +247,7 @@ mod tests {
 
     #[test]
     fn best_group_with_enough_area() {
-        assert_eq!(decide(&[d(2, 0.9, 0.01), d(15, 0.6, 0.2)]), Subject::Animals); // Auto zu klein
+        assert_eq!(decide(&[d(2, 0.9, 0.01), d(15, 0.6, 0.2)]), Subject::Animals); // car too small
         assert_eq!(decide(&[d(2, 0.9, 0.3), d(15, 0.6, 0.2)]), Subject::Vehicles);
         assert_eq!(decide(&[d(53, 0.5, 0.1)]), Subject::Food);
         assert_eq!(decide(&[d(62, 0.99, 0.5)]), Subject::Other);
@@ -260,9 +260,9 @@ mod tests {
         let (inp, r) = preprocess(&img);
         assert_eq!(inp.len(), 3 * 640 * 640);
         assert!((r - 0.5).abs() < 1e-6);
-        assert_eq!(inp[0], 0.0); // Bildinhalt oben links
-        assert_eq!(inp[639 * 640], 114.0); // unten: Rand
-        // Ein Treffer in der ersten Zelle: Hund, Box exp(ln 40)·8 = 320 px im Modell = 640 px im Bild
+        assert_eq!(inp[0], 0.0); // image content top left
+        assert_eq!(inp[639 * 640], 114.0); // bottom: padding
+        // One detection in the first cell: dog, box exp(ln 40)·8 = 320 px in the model = 640 px in the image
         let mut raw = vec![0.0f32; 8400 * 85];
         raw[2] = (40.0f32).ln();
         raw[3] = (40.0f32).ln();

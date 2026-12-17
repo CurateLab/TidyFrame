@@ -1,7 +1,7 @@
-"""Erzeugt Programmsymbol und Installer-Grafiken für TidyFrame.
+"""Generates the program icon and installer graphics for TidyFrame.
 
-Aufruf im Repo-Ordner:  python packaging/make_graphics.py
-Ergebnis: packaging/tidyframe.ico und packaging/wizard-*.bmp
+Run in the repo folder:  python packaging/make_graphics.py
+Output: packaging/tidyframe.ico and packaging/wizard-*.bmp
 """
 from pathlib import Path
 
@@ -24,7 +24,7 @@ def gradient(size, top, bot):
 
 
 def mark(img, x, y, s):
-    """Zeichen: Rahmen mit Eckwinkeln und drei aufgeräumten Kacheln."""
+    """Logo mark: frame with corner brackets and three tidied-up tiles."""
     d = ImageDraw.Draw(img)
     w = max(2, s // 14)
     a = s // 3
@@ -85,4 +85,4 @@ if __name__ == "__main__":
     for sc, tag in ((1, "100"), (2, "200")):
         large(sc).save(P / f"wizard-large-{tag}.bmp")
         small(sc).save(P / f"wizard-small-{tag}.bmp")
-    print("fertig")
+    print("done")

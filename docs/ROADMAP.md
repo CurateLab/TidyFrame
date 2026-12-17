@@ -1,7 +1,8 @@
-# Fahrplan
+# Roadmap
 
-- **v0.1.0**: Kern (Scan, Hash, Duplikate, ähnliche, Fehler), Trockenlauf, Journal/Rückgängig, Cache, CLI, GUI mit Leistungsanzeige und Regler, DE/EN, Windows-Build, GitHub Release (Entwurf, privat).
-- **v0.2.0**: Motive (Menschen, Tiere, Fahrzeuge, Essen) mit YOLOX-S ✅, CLIP-Themen, HEIC, GPU über ONNX Runtime (DirectML-DLL im Installer). Installer (Inno Setup) ist schon in v0.1 enthalten.
-- **v0.3.0**: Überwachungsmodus, Feinschliff, Screenshots aktualisieren.
+- **v0.1.0**: Core (scan, hash, duplicates, similar, errors), dry run, journal/undo, cache, CLI, GUI with load gauges and sliders, DE/EN, Windows build, installer (Inno Setup), GitHub release.
+- **v0.2.0**: Subjects (people, animals, vehicles, food) with YOLOX-S via ONNX Runtime ✅
+- **v0.3.0**: CLIP topics, HEIC, GPU via ONNX Runtime (DirectML DLL in the installer).
+- **v0.4.0**: Watch mode, polish, updated screenshots.
 
-Hinweis: Das frühere Python-Tool (README/SKILL) lag zum Projektstart nicht am angegebenen Pfad; die Anforderungen stammen aus der Beschreibung des Nutzers. Details wie Schwellenwerte werden beim Abgleich mit dem alten Tool nachgezogen.
+Note: The earlier Python tool (README/SKILL) was not at the given path when the project started; the requirements come from the user's description. Details such as thresholds will be adjusted when comparing with the old tool.

@@ -1,8 +1,8 @@
 [package]
 name = "tidyframe"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Offline-Foto-Sortierer: Duplikate, ähnliche Bilder, defekte Dateien"
+description = "Offline photo sorter: duplicates, similar images, broken files, subjects"
 license = "MIT"
 
 [dependencies]
@@ -12,7 +12,7 @@ clap = { version = "4", features = ["derive"] }
 eframe = "0.31"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "bmp", "tiff", "webp"] }
 nvml-wrapper = "0.10"
-# ONNX Runtime wird zur Laufzeit geladen (models\onnxruntime.dll), fehlt sie, entfällt nur die Motiv-Stufe.
+# ONNX Runtime is loaded at runtime (models\onnxruntime.dll); if it is missing, only the subject stage is skipped.
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
 rayon = "1"
 rfd = "0.15"
@@ -22,7 +22,7 @@ sysinfo = "0.33"
 walkdir = "2"
 
 [features]
-# GPU-Inferenz über DirectML (alle Hersteller unter Windows); ohne: CPU.
+# GPU inference via DirectML (all vendors on Windows); without it: CPU.
 gpu = ["ort/directml"]
 
 [target.'cfg(windows)'.dependencies]

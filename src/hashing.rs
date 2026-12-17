@@ -1,4 +1,4 @@
-//! Stufenweise Prüfsummen: erst billig (Größe, Teil-Hash), teuer nur wenn nötig (Voll-Hash, Bild).
+//! Staged checksums: cheap first (size, partial hash), expensive only when needed (full hash, image).
 use crate::config::STATE_DIR;
 use crate::scan::FileEntry;
 use image::imageops::FilterType;
@@ -13,21 +13,21 @@ const PART: u64 = 64 * 1024;
 pub struct Analysis {
     pub size: u64,
     pub mtime: u64,
-    /// Stufe 1: Größe + Anfang + Ende (billig).
+    /// Stage 1: size + start + end (cheap).
     #[serde(default)]
     pub partial: Option<String>,
-    /// Stufe 2: Voll-Hash, nur bei Treffern aus Stufe 1.
+    /// Stage 2: full hash, only for matches from stage 1.
     #[serde(default)]
     pub blake3: Option<String>,
-    /// Stufe 3: grober Bild-Hash (64 Bit).
+    /// Stage 3: coarse image hash (64 bits).
     #[serde(default)]
     pub dhash: Option<u64>,
-    /// Stufe 4: feiner Bild-Hash (256 Bit), nur für unklare Paare.
+    /// Stage 4: fine image hash (256 bits), only for unclear pairs.
     #[serde(default)]
     pub fine: Option<[u64; 4]>,
     #[serde(default)]
     pub broken: bool,
-    /// Stufe 5: erkanntes Motiv (nur wenn nach Motiven sortiert wird).
+    /// Stage 5: detected subject (only when sorting by subject).
     #[serde(default)]
     pub subject: Option<crate::classify::Subject>,
 }
@@ -45,7 +45,7 @@ pub fn is_heif(path: &Path) -> bool {
     )
 }
 
-/// Stufe 1: liest nur Anfang und Ende der Datei.
+/// Stage 1: reads only the start and end of the file.
 pub fn partial_hash(path: &Path, size: u64) -> Option<String> {
     let mut f = std::fs::File::open(path).ok()?;
     let mut h = blake3::Hasher::new();
@@ -63,7 +63,7 @@ pub fn partial_hash(path: &Path, size: u64) -> Option<String> {
     Some(h.finalize().to_hex().to_string())
 }
 
-/// Stufe 2: ganzer Inhalt, gestreamt.
+/// Stage 2: entire content, streamed.
 pub fn full_hash(path: &Path) -> Option<String> {
     let f = std::fs::File::open(path).ok()?;
     let mut h = blake3::Hasher::new();
@@ -71,7 +71,7 @@ pub fn full_hash(path: &Path) -> Option<String> {
     Some(h.finalize().to_hex().to_string())
 }
 
-/// dHash: 9x8 Graustufen, Vergleich benachbarter Pixel je Zeile.
+/// dHash: 9x8 grayscale, compares neighbouring pixels in each row.
 pub fn dhash(img: &image::DynamicImage) -> u64 {
     let g = img.resize_exact(9, 8, FilterType::Triangle).to_luma8();
     let mut h = 0u64;
@@ -86,7 +86,7 @@ pub fn dhash(img: &image::DynamicImage) -> u64 {
     h
 }
 
-/// Feiner dHash: 17x16 Graustufen, 256 Bit.
+/// Fine dHash: 17x16 grayscale, 256 bits.
 pub fn fine_hash(img: &image::DynamicImage) -> [u64; 4] {
     let g = img.resize_exact(17, 16, FilterType::Lanczos3).to_luma8();
     let mut out = [0u64; 4];
@@ -111,12 +111,12 @@ pub fn hamming_fine(a: &[u64; 4], b: &[u64; 4]) -> u32 {
 }
 
 pub enum Decoded {
-    /// Grober Hash (None bei HEIC, bis die Dekodierung in v0.2 kommt).
+    /// Coarse hash (None for HEIC until decoding arrives in v0.2).
     Ok(Option<u64>),
     Broken,
 }
 
-/// Stufe 3: Bild lesen, dekodieren, groben Hash bilden.
+/// Stage 3: read the image, decode it, compute the coarse hash.
 pub fn decode_coarse(path: &Path) -> Decoded {
     let Ok(bytes) = std::fs::read(path) else { return Decoded::Broken };
     if bytes.is_empty() {
@@ -131,7 +131,7 @@ pub fn decode_coarse(path: &Path) -> Decoded {
     }
 }
 
-/// Stufe 4: feiner Hash für unklare Paare.
+/// Stage 4: fine hash for unclear pairs.
 pub fn decode_fine(path: &Path) -> Option<[u64; 4]> {
     let bytes = std::fs::read(path).ok()?;
     image::load_from_memory(&bytes).ok().map(|i| fine_hash(&i))

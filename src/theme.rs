@@ -1,4 +1,4 @@
-//! Optik: dunkel, Karten mit runden Ecken, türkiser Akzent (wie CompareCraft und LabPower).
+//! Look: dark, cards with rounded corners, turquoise accent (like CompareCraft and LabPower).
 use eframe::egui::{self, Color32, CornerRadius, Margin, Stroke};
 
 pub const BG: Color32 = Color32::from_rgb(22, 24, 29);
@@ -37,7 +37,7 @@ pub fn apply(ctx: &egui::Context) {
     ctx.set_style(s);
 }
 
-/// Karte mit Überschrift.
+/// Card with a heading.
 pub fn card<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::new()
         .fill(CARD)
@@ -53,7 +53,7 @@ pub fn card<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) -
         .inner
 }
 
-/// Hauptknopf in Akzentfarbe.
+/// Primary button in the accent colour.
 pub fn primary_button(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response {
     ui.add_enabled(
         enabled,
@@ -61,7 +61,7 @@ pub fn primary_button(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Res
     )
 }
 
-/// Statusanzeige: farbiger Punkt mit Text.
+/// Status indicator: coloured dot with text.
 pub fn pill(ui: &mut egui::Ui, color: Color32, text: &str) {
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());

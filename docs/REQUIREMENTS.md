@@ -1,74 +1,74 @@
-# Anforderungen
+# Requirements
 
-Stand: Projektstart. Quelle: Vorgaben des Nutzers und Erkenntnisse aus dem früheren Python-Tool.
-Priorität: **M** = muss (v0.1), **S** = soll (v0.2), **K** = kann (später).
+Status: project start. Source: the user's specifications and lessons from the earlier Python tool.
+Priority: **M** = must (v0.1), **S** = should (v0.2), **K** = could (later).
 
-## Rahmen
+## Scope
 
-| ID | Anforderung | Prio |
+| ID | Requirement | Prio |
 |----|-------------|------|
-| R-01 | Programmiersprache Rust, ein einzelnes Programm (`tidyframe.exe`) | M |
-| R-02 | Standalone und offline: keine Cloud, keine Claude- oder Python-Laufzeit, keine Telemetrie | M |
-| R-03 | Ziel: so schnell wie möglich sortieren (parallel, Cache, nur nötige Arbeit) | M |
-| R-04 | Responsive GUI, die beim Arbeiten nie einfriert und sich an Fenstergröße und DPI anpasst | M |
-| R-05 | Zusätzlich CLI für Skripte und Automatisierung | M |
-| R-06 | Windows 10/11 x64 zuerst; Code plattformneutral halten | M |
-| R-07 | Installer nach Nutzer-Konvention (Inno Setup, ohne Admin, Deinstallationseintrag) | S |
+| R-01 | Programming language Rust, a single program (`tidyframe.exe`) | M |
+| R-02 | Standalone and offline: no cloud, no Claude or Python runtime, no telemetry | M |
+| R-03 | Goal: sort as fast as possible (parallel, cache, only necessary work) | M |
+| R-04 | Responsive GUI that never freezes while working and adapts to window size and DPI | M |
+| R-05 | Additionally a CLI for scripts and automation | M |
+| R-06 | Windows 10/11 x64 first; keep the code platform-neutral | M |
+| R-07 | Installer following the user's convention (Inno Setup, no admin, uninstall entry) | S |
 
-## Aufruf und Eingabe
+## Invocation and input
 
-| ID | Anforderung | Prio |
+| ID | Requirement | Prio |
 |----|-------------|------|
-| A-01 | Ordnerpfad als CLI-Parameter | M |
-| A-02 | Ordner per Drag-and-Drop auf Fenster und auf die EXE | M |
-| A-03 | Ordnerauswahl-Dialog in der GUI | M |
-| A-04 | Sortierung in-place in Unterordnern des gewählten Ordners | M |
-| A-05 | Rekursives Einlesen der Bilder; eigene Zielordner und `.tidyframe` werden übersprungen | M |
-| A-06 | Überwachungsmodus: Eingangsordner beobachten und neue Bilder automatisch sortieren | K |
+| A-01 | Folder path as CLI parameter | M |
+| A-02 | Folder via drag and drop onto the window and onto the EXE | M |
+| A-03 | Folder selection dialog in the GUI | M |
+| A-04 | In-place sorting into subfolders of the chosen folder | M |
+| A-05 | Recursive reading of images; own target folders and `.tidyframe` are skipped | M |
+| A-06 | Watch mode: monitor an inbox folder and sort new images automatically | K |
 
-## Leistung und Ressourcen
+## Performance and resources
 
-| ID | Anforderung | Prio |
+| ID | Requirement | Prio |
 |----|-------------|------|
-| P-01 | GUI zeigt dauerhaft die PC-Auslastung in Prozent: CPU, RAM, GPU (soweit auslesbar) | M |
-| P-02 | Regler „TidyFrame darf verwenden“ in Prozent (CPU-Kerne, RAM-Budget, GPU-Anteil); wirkt sofort und auch im Lauf | M |
-| P-03 | Anzeige getrennt: Auslastung des gesamten PCs und Anteil von TidyFrame | M |
-| P-04 | Parallele Batch-Verarbeitung (Thread-Pool in der vom Regler erlaubten Größe) | M |
-| P-05 | Cache (Pfad, Größe, Änderungszeit → Hash): unveränderte Dateien werden nie erneut gelesen | M |
-| P-06 | GPU-Beschleunigung für Bildanalyse (ONNX Runtime: CUDA/DirectML) mit CPU-Fallback | S |
-| P-07 | Fortschritt: Schritt, Zähler, Prozent, Bilder/s, Restzeit, aktuelle Datei | M |
+| P-01 | GUI permanently shows the PC load in percent: CPU, RAM, GPU (as far as readable) | M |
+| P-02 | Slider “TidyFrame may use” in percent (CPU cores, RAM budget, GPU share); takes effect immediately, also during a run | M |
+| P-03 | Separate display: load of the whole PC and TidyFrame's share | M |
+| P-04 | Parallel batch processing (thread pool of the size allowed by the slider) | M |
+| P-05 | Cache (path, size, modification time → hash): unchanged files are never read again | M |
+| P-06 | GPU acceleration for image analysis (ONNX Runtime: CUDA/DirectML) with CPU fallback | S |
+| P-07 | Progress: step, counter, percent, images/s, time left, current file | M |
 
-## Sortierung
+## Sorting
 
-| ID | Anforderung | Prio |
+| ID | Requirement | Prio |
 |----|-------------|------|
-| S-01 | Duplikate immer nach Inhalt, nie nach Namen | M |
-| S-02 | Exakte Duplikate (Hash) → `_duplikate_2_delete` | M |
-| S-03 | Ähnliche Bilder (Perceptual Hash) → `aehnlich_zum_pruefen` | M |
-| S-04 | Defekte/unlesbare Dateien → `fehler` | M |
-| S-05 | Personenerkennung mit hoher Empfindlichkeit (YOLO; Ziel ~56/57 Recall, Fehlalarme sind ok) → `motive/personen`; dazu Tiere, Fahrzeuge, Essen | S |
-| S-06 | Themensortierung lokal per CLIP in Themenordner | S |
-| S-07 | HEIC/HEIF lesbar ohne Windows-Erweiterung | S |
-| S-08 | Ordner-Konvention: `_2_delete` = sicher löschbar; `_zum_pruefen` = Nutzer sichtet selbst | M |
-| S-09 | Ordnernamen umschaltbar Deutsch / Englisch | M |
+| S-01 | Duplicates always by content, never by name | M |
+| S-02 | Exact duplicates (hash) → `_duplicates_2_delete` (German: `_duplikate_2_delete`) | M |
+| S-03 | Similar images (perceptual hash) → `similar_to_review` (German: `aehnlich_zum_pruefen`) | M |
+| S-04 | Broken/unreadable files → `errors` (German: `fehler`) | M |
+| S-05 | Person detection with high sensitivity (YOLO; target ~56/57 recall, false positives are ok) → `subjects/people` (German: `motive/personen`); plus animals, vehicles, food | S |
+| S-06 | Topic sorting locally via CLIP into topic folders | S |
+| S-07 | HEIC/HEIF readable without the Windows extension | S |
+| S-08 | Folder convention: `_2_delete` = safe to delete; `_to_review` (German: `_zum_pruefen`) = the user reviews it | M |
+| S-09 | Folder names switchable English / German | M |
 
-## Sicherheit und Ablauf
+## Safety and procedure
 
-| ID | Anforderung | Prio |
+| ID | Requirement | Prio |
 |----|-------------|------|
-| V-01 | Nie löschen, nur verschieben; Original bleibt erhalten, Inhalt hash-geprüft | M |
-| V-02 | Trockenlauf: zeigt den Plan, ändert nichts | M |
-| V-03 | Journal jeder Verschiebung; „Rückgängig“ für den letzten Lauf | M |
-| V-04 | Wieder startbar: abgebrochener Lauf setzt per Cache/Journal fort | M |
-| V-05 | Keine Namenskollisionen: bei gleichem Zielnamen wird nummeriert | M |
-| V-06 | Tests nur mit Kopien, nie an echten Sicherungen | M |
-| V-07 | Keine persönlichen Daten, Tokens oder lokalen Pfade im Repo und in Screenshots | M |
+| V-01 | Never delete, only move; the original is preserved, content verified by hash | M |
+| V-02 | Dry run: shows the plan, changes nothing | M |
+| V-03 | Journal of every move; “Undo” for the last run | M |
+| V-04 | Restartable: an interrupted run resumes via cache/journal | M |
+| V-05 | No name collisions: identical target names are numbered | M |
+| V-06 | Tests only with copies, never on real backups | M |
+| V-07 | No personal data, tokens or local paths in the repo or in screenshots | M |
 
-## Qualität
+## Quality
 
-| ID | Anforderung | Prio |
+| ID | Requirement | Prio |
 |----|-------------|------|
-| Q-01 | Automatische Tests für Kern (Hash, Ähnlichkeit, Planer, Verschieben, Journal) | M |
-| Q-02 | CI auf GitHub (Build, Test, clippy, fmt) | M |
-| Q-03 | README mit aktuellen Screenshots (Demo-Daten) unter `docs/images/` | M |
-| Q-04 | Bei Pull Requests Branch-Namen `xxx/yyy` (lokaler Hook) | M |
+| Q-01 | Automated tests for the core (hash, similarity, planner, moving, journal) | M |
+| Q-02 | CI on GitHub (build, test, clippy, fmt) | M |
+| Q-03 | README with current screenshots (demo data) under `docs/images/` | M |
+| Q-04 | Branch names `xxx/yyy` for pull requests (local hook) | M |

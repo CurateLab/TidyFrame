@@ -1,4 +1,4 @@
-//! Live-Dashboard für die Konsole: Gauges für CPU/RAM/GPU/Datenträger, Fortschritt und Protokoll.
+//! Live console dashboard: gauges for CPU/RAM/GPU/disk, progress and log.
 use crate::log::{self, Level};
 use crate::pipeline::{Progress, Step};
 use crate::resources::{Budget, Monitor, Stats};
@@ -29,7 +29,7 @@ pub fn enable_vt() {
 #[cfg(not(windows))]
 pub fn enable_vt() {}
 
-/// Grün → Gelb → Rot je nach Last.
+/// Green → yellow → red depending on load.
 pub fn load_rgb(pct: f32) -> (u8, u8, u8) {
     let f = (pct / 100.0).clamp(0.0, 1.0);
     let (g, y, r) = ((60.0, 190.0, 90.0), (235.0, 195.0, 40.0), (225.0, 60.0, 50.0));
@@ -99,7 +99,7 @@ fn draw(first: bool, p: &Progress, budget: &Budget, s: &Stats) {
     let _ = e.flush();
 }
 
-/// Läuft in einem eigenen Thread, bis `stop` gesetzt wird.
+/// Runs in its own thread until `stop` is set.
 pub fn dashboard(progress: Arc<Progress>, budget: Budget, stop: Arc<AtomicBool>, verbose: bool) -> std::thread::JoinHandle<()> {
     enable_vt();
     std::thread::spawn(move || {
@@ -117,7 +117,7 @@ pub fn dashboard(progress: Arc<Progress>, budget: Budget, stop: Arc<AtomicBool>,
             let (entries, total) = log::since(seen, min);
             seen = total;
             if !first && !entries.is_empty() {
-                // Dashboard-Block wegnehmen, Protokollzeilen darüber ausgeben, Block neu zeichnen
+                // Clear the dashboard block, print log lines above it, redraw the block
                 let mut e = std::io::stderr().lock();
                 let _ = write!(e, "\x1b[{LINES}A");
                 for _ in 0..LINES {

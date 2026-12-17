@@ -1,4 +1,4 @@
-//! Protokoll: jede Entscheidung wird festgehalten (Anzeige in der GUI, Datei, optional stderr).
+//! Log: every decision is recorded (shown in the GUI, written to a file, optionally to stderr).
 use std::collections::VecDeque;
 use std::io::Write;
 use std::sync::{Mutex, OnceLock};
@@ -82,7 +82,7 @@ pub fn error(m: impl Into<String>) {
     log(Level::Error, m)
 }
 
-/// Schreibt ab jetzt zusätzlich in eine Datei (angehängt).
+/// From now on also writes to a file (appended).
 pub fn set_file(path: &std::path::Path) {
     if let Some(d) = path.parent() {
         let _ = std::fs::create_dir_all(d);
@@ -96,7 +96,7 @@ pub fn set_stderr(on: bool) {
     state().lock().unwrap().stderr = on;
 }
 
-/// Neue Einträge seit `last` (laufende Nummer); gibt sie samt neuer Nummer zurück.
+/// New entries since `last` (running number); returns them together with the new number.
 pub fn since(last: u64, min: Level) -> (Vec<Entry>, u64) {
     let s = state().lock().unwrap();
     let first = s.total - s.entries.len() as u64;
@@ -108,7 +108,7 @@ pub fn clear() {
     state().lock().unwrap().entries.clear();
 }
 
-/// Greift unter Sperre auf die Einträge zu (für die Anzeige).
+/// Accesses the entries under the lock (for display).
 pub fn with_entries<R>(f: impl FnOnce(&VecDeque<Entry>) -> R) -> R {
     f(&state().lock().unwrap().entries)
 }
@@ -122,9 +122,9 @@ mod tests {
     use super::*;
     #[test]
     fn logs_and_filters() {
-        info("eins");
-        debug("zwei");
-        assert!(text(Level::Info).contains("eins"));
-        assert!(!text(Level::Info).contains("zwei"));
+        info("log-test-one");
+        debug("log-test-two");
+        assert!(text(Level::Info).contains("log-test-one"));
+        assert!(!text(Level::Info).contains("log-test-two"));
     }
 }

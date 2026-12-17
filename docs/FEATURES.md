@@ -1,35 +1,35 @@
-# Funktionen
+# Features
 
-Status: ✅ in v0.1 · 🔜 geplant v0.2 · 💡 Idee
+Status: ✅ available (v0.2) · 🔜 planned v0.3 · 💡 idea
 
-| Funktion | Status | Hinweis |
-|----------|--------|---------|
-| CLI `tidyframe <Ordner>` mit `--dry-run`, `--lang`, `--threads`/`--limit` | ✅ | |
-| GUI mit Ordnerwahl, Drag-and-Drop, Fortschritt | ✅ | egui, responsive |
-| Gauges CPU / RAM / GPU / Datenträger, nach Last eingefärbt | ✅ | GPU über NVML oder Windows-Zähler (alle Hersteller) |
-| Protokoll-Fenster mit Filter, Kopieren, Speichern | ✅ | auch `.tidyframe/log.txt` |
-| RAM-Limit für Bilddaten | ✅ | Regler in Prozent |
-| Regler „Anteil für TidyFrame“ in Prozent | ✅ | steuert Threads und Batch-Größe, live änderbar |
-| Stufen-Kaskade: grob und schnell zuerst, genauer nur bei Unklarheit | ✅ | siehe Architektur |
-| Exakte Duplikate (BLAKE3) | ✅ | Voll-Hash nur bei Treffern aus der Schnellprüfung |
-| Ähnliche Bilder (Perceptual Hash, einstellbare Schwelle) | ✅ | |
-| Defekte Dateien erkennen | ✅ | |
-| Trockenlauf, Journal, Rückgängig | ✅ | |
-| Hash-Cache, fortsetzbar | ✅ | `.tidyframe/` im Zielordner |
-| Deutsch/Englisch (Oberfläche und Ordnernamen) | ✅ | |
-| Motive: Menschen, Tiere, Fahrzeuge, Essen (YOLOX-S via ONNX Runtime) | ✅ | `--by-class` / GUI-Schalter; Modell kommt mit dem Installer, nicht im Repo |
-| Themen per CLIP | 🔜 | lokal, offline |
-| HEIC-Dekodierung ohne Windows-Erweiterung | 🔜 | bis dahin nur Hash-Duplikate |
-| GPU-Inferenz (DirectML, später CUDA) | 🔜 | Code da (`--features gpu`), DirectML-DLL noch nicht im Installer |
-| Überwachungsmodus | 💡 | |
-| Installer (Inno Setup) | 🔜 | |
+| Feature | Status | Note |
+|---------|--------|------|
+| CLI `tidyframe <folder>` with `--dry-run`, `--lang`, `--threads`/`--limit` | ✅ | |
+| GUI with folder selection, drag and drop, progress | ✅ | egui, responsive |
+| Gauges for CPU / RAM / GPU / disk, colored by load | ✅ | GPU via NVML or Windows counters (all vendors) |
+| Log viewer with filter, copy, save | ✅ | also `.tidyframe/log.txt` |
+| RAM limit for image data | ✅ | slider in percent |
+| Slider “share for TidyFrame” in percent | ✅ | controls threads and batch size, can be changed live |
+| Stage cascade: rough and fast first, finer only when unclear | ✅ | see architecture |
+| Exact duplicates (BLAKE3) | ✅ | full hash only for hits from the quick check |
+| Similar images (perceptual hash, adjustable threshold) | ✅ | |
+| Detect broken files | ✅ | |
+| Dry run, journal, undo | ✅ | |
+| Hash cache, resumable | ✅ | `.tidyframe/` in the target folder |
+| English/German (UI and folder names) | ✅ | |
+| Subjects: people, animals, vehicles, food (YOLOX-S via ONNX Runtime) | ✅ | `--by-class` / GUI switch; the model ships with the installer, not in the repo |
+| Topics via CLIP | 🔜 | local, offline |
+| HEIC decoding without the Windows extension | 🔜 | until then only hash duplicates |
+| GPU inference (DirectML, later CUDA) | 🔜 | code exists (`--features gpu`), DirectML DLL not yet in the installer |
+| Watch mode | 💡 | |
+| Installer (Inno Setup) | ✅ | |
 
-## Ordnerlayout (Deutsch / Englisch)
+## Folder layout (English / German)
 
-| Zweck | Deutsch | Englisch |
-|-------|---------|----------|
-| Exakte Duplikate, sicher löschbar | `_duplikate_2_delete` | `_duplicates_2_delete` |
-| Ähnliche, selbst sichten | `aehnlich_zum_pruefen` | `similar_to_review` |
-| Defekt | `fehler` | `errors` |
-| Motive (auf Wunsch) | `motive/personen`, `motive/tiere`, `motive/fahrzeuge`, `motive/essen` | `subjects/people`, `subjects/animals`, `subjects/vehicles`, `subjects/food` |
-| Themen | `themen/<Name>` | `topics/<name>` |
+| Purpose | English (default) | German (`--lang de`) |
+|---------|-------------------|----------------------|
+| Exact duplicates, safe to delete | `_duplicates_2_delete` | `_duplikate_2_delete` |
+| Similar, review yourself | `similar_to_review` | `aehnlich_zum_pruefen` |
+| Broken | `errors` | `fehler` |
+| Subjects (optional) | `subjects/people`, `subjects/animals`, `subjects/vehicles`, `subjects/food` | `motive/personen`, `motive/tiere`, `motive/fahrzeuge`, `motive/essen` |
+| Topics | `topics/<name>` | `themen/<Name>` |
