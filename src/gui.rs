@@ -228,57 +228,119 @@ impl App {
         let l = self.lang;
         let mut start = false;
         let mut close = false;
-        egui::Modal::new(egui::Id::new("criteria")).show(ctx, |ui| {
-            ui.set_width(460.0);
-            ui.label(egui::RichText::new(tr(l, "Was soll bewertet werden?", "What should be judged?")).size(18.0).strong());
-            ui.label(egui::RichText::new(tr(l, "Die Analyse verändert nichts. Danach prüfst du jedes Bild selbst; erst „Prüfung abschließen“ verschiebt.", "The analysis changes nothing. Then you review every photo yourself; only “Finish review” moves files.")).color(theme::MUTED));
-            ui.add_space(8.0);
-            ui.label(egui::RichText::new(tr(l, "AUFRÄUMEN", "TIDY UP")).small().strong().color(theme::MUTED));
-            ui.add_enabled(false, egui::Checkbox::new(&mut true, tr(l, "Exakte Kopien und defekte Dateien (immer)", "Exact copies and broken files (always)")));
-            ui.checkbox(&mut self.similar_on, tr(l, "Ähnliche Bilder (Serien, bearbeitete Fassungen)", "Similar images (bursts, edited versions)"));
-            ui.checkbox(&mut self.by_class, tr(l, "Nach Bildinhalt gruppieren (KI)", "Group by content (AI)"));
-            ui.add_space(8.0);
-            ui.label(egui::RichText::new(tr(l, "UNBRAUCHBARE AUSSORTIEREN", "SORT OUT UNUSABLE PHOTOS")).small().strong().color(theme::MUTED));
-            ui.checkbox(&mut self.cull, egui::RichText::new(tr(l, "Technisch unbrauchbare Fotos suchen", "Find technically unusable photos")).strong());
-            ui.add_enabled_ui(self.cull, |ui| {
-                ui.indent("crit", |ui| {
+        let frame = egui::Frame::new()
+            .fill(theme::PANEL)
+            .stroke(Stroke::new(1.0_f32, theme::BORDER))
+            .corner_radius(14.0)
+            .shadow(egui::Shadow { offset: [0, 12], blur: 40, spread: 0, color: Color32::from_black_alpha(150) });
+        egui::Modal::new(egui::Id::new("criteria")).frame(frame).backdrop_color(Color32::from_black_alpha(170)).show(ctx, |ui| {
+            let w = 640.0;
+            ui.set_width(w);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            // Header
+            egui::Frame::new().inner_margin(egui::Margin { left: 24, right: 24, top: 20, bottom: 16 }).show(ui, |ui| {
+                ui.set_width(w - 48.0);
+                ui.label(egui::RichText::new(tr(l, "Analyse einrichten", "Set up the analysis")).size(21.0).strong().color(Color32::from_gray(240)));
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(tr(l, "Die Analyse liest nur. Verschoben wird erst, wenn du die Prüfung abschließt oder „Sortieren“ wählst.", "The analysis only reads. Files move only when you finish the review or choose “Sort”.")).size(13.0).color(theme::MUTED));
+            });
+            let (r, _) = ui.allocate_exact_size(Vec2::new(w, 1.0), egui::Sense::hover());
+            ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0_f32, theme::BORDER));
+            // Body
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(24, 18)).show(ui, |ui| {
+                ui.set_width(w - 48.0);
+                let always = tr(l, "immer", "always");
+                theme::section(ui, tr(l, "Aufräumen", "Tidy up"), |ui| {
+                    theme::option_row(ui, None, tr(l, "Exakte Kopien und defekte Dateien", "Exact copies and broken files"), tr(l, "Byte-gleiche Dateien und Bilder, die sich nicht öffnen lassen.", "Byte-identical files and images that cannot be opened."), true, always);
+                    theme::row_divider(ui);
+                    theme::option_row(ui, Some(&mut self.similar_on), tr(l, "Ähnliche Bilder", "Similar images"), tr(l, "Serienbilder, bearbeitete und verkleinerte Fassungen desselben Fotos.", "Bursts, edited and resized versions of the same photo."), true, always);
+                    theme::row_divider(ui);
+                    theme::option_row(ui, Some(&mut self.by_class), tr(l, "Nach Bildinhalt gruppieren", "Group by content"), tr(l, "Ein lokales KI-Modell (CLIP) fasst ähnliche Motive zu benannten Gruppen zusammen.", "A local AI model (CLIP) puts similar subjects into named groups."), true, always);
+                });
+                ui.add_space(18.0);
+                theme::section(ui, tr(l, "Unbrauchbare Fotos", "Unusable photos"), |ui| {
+                    theme::option_row(ui, Some(&mut self.cull), tr(l, "Technisch unbrauchbare Fotos finden", "Find technically unusable photos"), tr(l, "Gemessen, ohne KI. Danach prüfst du jedes Foto selbst.", "Measured, no AI. You then review every photo yourself."), true, always);
+                    let on = self.cull;
                     let s = &mut self.cull_settings;
-                    ui.checkbox(&mut s.blur, tr(l, "Unscharf – nirgends im Bild scharf (gewollt unscharfer Hintergrund zählt nicht)", "Blurred – sharp nowhere (a deliberately blurred background does not count)"));
-                    ui.checkbox(&mut s.shake, tr(l, "Verwackelt – Bewegungsunschärfe in eine Richtung", "Shaken – motion blur in one direction"));
-                    ui.checkbox(&mut s.dark, tr(l, "Stark unterbelichtet", "Badly underexposed"));
-                    ui.checkbox(&mut s.bright, tr(l, "Stark überbelichtet", "Badly overexposed"));
-                    ui.checkbox(&mut s.misfire, tr(l, "Fehlauslösung – fast einfarbig, schwarz, ohne Inhalt", "Misfire – almost one colour, black, no content"));
-                    if self.cull_custom.is_some() {
+                    let crit: [(&mut bool, &str, &str); 5] = [
+                        (&mut s.blur, tr(l, "Unscharf", "Blurred"), tr(l, "Nirgends im Bild scharf. Ein gewollt unscharfer Hintergrund zählt nicht.", "Sharp nowhere. A deliberately blurred background does not count.")),
+                        (&mut s.shake, tr(l, "Verwackelt", "Shaken"), tr(l, "Bewegungsunschärfe in eine Richtung.", "Motion blur in one direction.")),
+                        (&mut s.dark, tr(l, "Stark unterbelichtet", "Badly underexposed"), tr(l, "Selbst die hellsten Stellen bleiben fast schwarz.", "Even the brightest parts stay almost black.")),
+                        (&mut s.bright, tr(l, "Stark überbelichtet", "Badly overexposed"), tr(l, "Große Teile des Bildes ausgefressen weiß.", "Large parts of the photo blown out white.")),
+                        (&mut s.misfire, tr(l, "Fehlauslösung", "Misfire"), tr(l, "Fast einfarbig, schwarz oder ohne erkennbaren Inhalt.", "Almost one colour, black or without visible content.")),
+                    ];
+                    for (flag, t, d) in crit {
+                        theme::row_divider(ui);
                         ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(tr(l, "Eigene Schwellen aus der Prüfansicht aktiv", "Own thresholds from the review in use")).color(theme::ACCENT));
-                            if ui.button(tr(l, "Zurück zum Strenge-Regler", "Back to the strictness slider")).clicked() {
-                                self.cull_custom = None;
-                            }
+                            ui.add_space(20.0);
+                            ui.vertical(|ui| {
+                                theme::option_row(ui, Some(flag), t, d, on, always);
+                            });
                         });
-                    } else {
-                    ui.horizontal(|ui| {
-                        ui.label(tr(l, "Strenge", "Strictness"));
-                        ui.label(egui::RichText::new(tr(l, "locker", "loose")).small().color(theme::MUTED));
-                        ui.add(egui::Slider::new(&mut self.cull_level, 1..=3).show_value(false))
-                            .on_hover_text(tr(l, "Links locker: nur eindeutig misslungene Bilder. Rechts streng: auch grenzwertig weiche.", "Left loose: only clearly failed photos. Right strict: also borderline soft ones."));
-                        ui.label(egui::RichText::new(tr(l, "streng", "strict")).small().color(theme::MUTED));
-                        ui.add_space(8.0);
-                        let name = match self.cull_level { 1 => tr(l, "locker (nur eindeutige Fälle)", "loose (only clear cases)"), 2 => tr(l, "normal", "normal"), _ => tr(l, "streng", "strict") };
-                        ui.label(egui::RichText::new(name).strong().color(theme::ACCENT));
-                    });
                     }
+                    theme::row_divider(ui);
+                    egui::Frame::new().inner_margin(egui::Margin { left: 32, right: 12, top: 12, bottom: 12 }).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        let dim = |c: Color32| if on { c } else { c.gamma_multiply(0.45) };
+                        if self.cull_custom.is_some() {
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new(tr(l, "Eigene Schwellen aus der Prüfansicht", "Own thresholds from the review")).size(14.5).color(dim(theme::ACCENT)));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui.add_enabled(on, egui::Button::new(tr(l, "Zurücksetzen", "Reset"))).clicked() {
+                                        self.cull_custom = None;
+                                    }
+                                });
+                            });
+                        } else {
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.label(egui::RichText::new(tr(l, "Strenge", "Strictness")).size(14.5).color(dim(Color32::from_gray(235))));
+                                    let d = match self.cull_level {
+                                        1 => tr(l, "Nur eindeutig misslungene Fotos.", "Only clearly failed photos."),
+                                        2 => tr(l, "Ausgewogen, empfohlen.", "Balanced, recommended."),
+                                        _ => tr(l, "Auch grenzwertig weiche Fotos.", "Also borderline soft photos."),
+                                    };
+                                    ui.label(egui::RichText::new(d).size(12.5).color(dim(theme::MUTED)));
+                                });
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    theme::segmented(ui, &mut self.cull_level, &[(1u8, tr(l, "Locker", "Loose")), (2, tr(l, "Normal", "Normal")), (3, tr(l, "Streng", "Strict"))], on);
+                                });
+                            });
+                        }
+                    });
                 });
             });
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                if theme::primary_button(ui, true, tr(l, "Analyse starten", "Start analysis")).clicked() {
-                    start = true;
-                }
-                if ui.button(tr(l, "Abbrechen", "Cancel")).clicked() {
-                    close = true;
-                }
-            });
+            // Footer
+            egui::Frame::new()
+                .fill(Color32::from_rgb(24, 26, 31))
+                .corner_radius(egui::CornerRadius { nw: 0, ne: 0, sw: 14, se: 14 })
+                .inner_margin(egui::Margin::symmetric(24, 14))
+                .show(ui, |ui| {
+                    ui.set_width(w - 48.0);
+                    ui.horizontal(|ui| {
+                        let s = &self.cull_settings;
+                        let n = [s.blur, s.shake, s.dark, s.bright, s.misfire].iter().filter(|b| **b).count();
+                        let summary = if self.cull {
+                            format!("{} · {n} {}", self.folder.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), tr(l, "Kriterien", "criteria"))
+                        } else {
+                            self.folder.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+                        };
+                        ui.label(egui::RichText::new(summary).size(12.5).color(theme::MUTED));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 10.0;
+                            if theme::primary_button(ui, true, tr(l, "Analyse starten", "Start analysis")).on_hover_text(tr(l, "Eingabetaste", "Enter")).clicked() {
+                                start = true;
+                            }
+                            if ui.add(egui::Button::new(tr(l, "Abbrechen", "Cancel")).min_size(Vec2::new(96.0, 30.0))).on_hover_text("Esc").clicked() {
+                                close = true;
+                            }
+                        });
+                    });
+                });
         });
+        if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+            start = true;
+        }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             close = true;
         }
@@ -788,32 +850,56 @@ impl eframe::App for App {
 }
 
 impl App {
-    fn header_controls(&mut self, ui: &mut egui::Ui) {
+    /// Analyze / Review / Sort (or Cancel while running): in the header and in the folder panel.
+    /// `rtl`: the header lays out right to left, so the order is reversed there.
+    fn main_actions(&mut self, ui: &mut egui::Ui, rtl: bool) {
         let l = self.lang;
         if self.running {
             if ui.button(tr(l, "Abbrechen", "Cancel")).clicked() {
                 self.progress.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
             }
-        } else {
-            // Two steps: first analysis (changes nothing), then sorting (moves into the folders).
-            // Count without the content groups the user did not accept.
-            let n = self.planned_count();
-            let can_sort = self.report.as_ref().map(|r| r.dry_run).unwrap_or(false) && n > 0;
-            let sort_label = if can_sort { format!("{} ({n})", tr(l, "Sortieren", "Sort")) } else { tr(l, "Sortieren", "Sort").to_string() };
-            if theme::primary_button(ui, can_sort, &sort_label).on_hover_text(tr(l, "Verschiebt die gefundenen Dateien in die Ordner. Es wird nichts gelöscht.", "Moves the findings into the folders. Nothing is deleted.")).clicked() {
-                self.dry_run = false;
-                self.start();
-            }
-            if let Some(rv) = self.review.as_ref().filter(|_| !self.review_open && can_sort) {
-                let (k, o) = rv.counts();
-                if ui.button(format!("{} ({k} / {o})", tr(l, "Prüfen", "Review"))).on_hover_text(tr(l, "Zurück zur Prüfansicht (behalten / aussortiert): jedes Bild markieren.", "Back to the review (kept / sorted out): mark every photo.")).clicked() {
-                    self.review_open = true;
+            return;
+        }
+        // Two steps: first analysis (changes nothing), then sorting (moves into the folders).
+        // Count without the content groups the user did not accept.
+        let n = self.planned_count();
+        let can_sort = self.report.as_ref().map(|r| r.dry_run).unwrap_or(false) && n > 0;
+        let mut order = [0u8, 1, 2]; // analyze, review, sort
+        if rtl {
+            order.reverse();
+        }
+        for k in order {
+            match k {
+                0 => {
+                    if ui.add_enabled(self.folder.is_some(), egui::Button::new(tr(l, "Analysieren", "Analyze")))
+                        .on_hover_text(tr(l, "Wählt die Kriterien und sieht alle Bilder an. Verändert nichts.", "Choose the criteria and look at every photo. Changes nothing."))
+                        .clicked()
+                    {
+                        self.criteria_open = true;
+                    }
+                }
+                1 => {
+                    if let Some(rv) = self.review.as_ref().filter(|_| !self.review_open && can_sort) {
+                        let (k, o) = rv.counts();
+                        if ui.button(format!("{} ({k} / {o})", tr(l, "Prüfen", "Review"))).on_hover_text(tr(l, "Zurück zur Prüfansicht (behalten / aussortiert): jedes Bild markieren.", "Back to the review (kept / sorted out): mark every photo.")).clicked() {
+                            self.review_open = true;
+                        }
+                    }
+                }
+                _ => {
+                    let sort_label = if can_sort { format!("{} ({n})", tr(l, "Sortieren", "Sort")) } else { tr(l, "Sortieren", "Sort").to_string() };
+                    if theme::primary_button(ui, can_sort, &sort_label).on_hover_text(tr(l, "Verschiebt die gefundenen Dateien in die Ordner. Es wird nichts gelöscht.", "Moves the findings into the folders. Nothing is deleted.")).clicked() {
+                        self.dry_run = false;
+                        self.start();
+                    }
                 }
             }
-            if ui.add_enabled(self.folder.is_some(), egui::Button::new(tr(l, "Analysieren", "Analyze"))).clicked() {
-                self.criteria_open = true;
-            }
         }
+    }
+
+    fn header_controls(&mut self, ui: &mut egui::Ui) {
+        let l = self.lang;
+        self.main_actions(ui, true);
         ui.selectable_value(&mut self.lang, Lang::En, "EN");
         ui.selectable_value(&mut self.lang, Lang::De, "DE");
         ui.checkbox(&mut self.show_log, tr(l, "Protokoll", "Log"));
@@ -914,12 +1000,52 @@ impl App {
     fn controls(&mut self, ui: &mut egui::Ui) {
         let l = self.lang;
         theme::card(ui, tr(l, "Ordner und Optionen", "Folder and options"), |ui| {
+            // 1. Folder
             ui.horizontal_wrapped(|ui| {
                 if ui.add_enabled(!self.running, egui::Button::new(tr(l, "Ordner wählen …", "Choose folder …"))).clicked() {
                     if let Some(p) = rfd::FileDialog::new().pick_folder() {
                         self.set_folder(p);
                     }
                 }
+                match &self.folder {
+                    Some(p) => ui.label(egui::RichText::new(p.display().to_string()).monospace()),
+                    None => ui.label(egui::RichText::new(tr(l, "… oder Ordner hierher ziehen", "… or drop a folder here")).color(theme::MUTED)),
+                };
+            });
+            // 2. What happens: analyze, review, sort – right below the folder, no trip to the header.
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().button_padding = Vec2::new(14.0, 6.0);
+                self.main_actions(ui, false);
+            });
+            ui.add_space(6.0);
+            ui.separator();
+            // 3. Settings
+            ui.label(egui::RichText::new(tr(l, "EINSTELLUNGEN", "SETTINGS")).small().strong().color(theme::MUTED));
+            ui.horizontal_wrapped(|ui| {
+                ui.label(tr(l, "Ähnlichkeit (Abstand)", "Similarity (distance)"));
+                ui.add(egui::Slider::new(&mut self.threshold, 0..=12)).on_hover_text(tr(l, "Wie verschieden zwei Bilder sein dürfen, um als ähnlich zu gelten: 0 = nur fast identische (z. B. Serienbilder), 12 = auch deutlich verschiedene. Empfohlen: 4–6.", "How different two images may be and still count as similar: 0 = only near-identical (e.g. burst shots), 12 = also clearly different ones. Recommended: 4–6."));
+            });
+            // A clearly visible slide switch (the plain checkbox was hard to see on the dark theme).
+            ui.add_space(4.0);
+            theme::switch(ui, &mut self.by_class, tr(l, "Nach Bildinhalt gruppieren", "Group by content"), tr(l, "EIN", "ON"), tr(l, "AUS", "OFF"))
+                .on_hover_text(tr(l, "Ein lokales KI-Modell (CLIP) sieht sich jedes Bild an; ähnliche Inhalte werden zu Gruppen zusammengefasst und benannt. Nach der Analyse wählst du, welche Gruppen nach motive/<name> verschoben werden.", "A local AI model (CLIP) looks at every image; similar content is put into groups and named. After the analysis you choose which groups are moved into subjects/<name>."));
+            if self.by_class {
+                ui.label(egui::RichText::new(tr(l, "Analysetiefe", "Analysis depth")).strong());
+                ui.horizontal(|ui| {
+                    ui.label(tr(l, "Tempo", "Speed"));
+                    ui.add(egui::Slider::new(&mut self.detail, 1..=3).show_value(false))
+                        .on_hover_text(tr(l, "Wie oft die KI jedes Bild ansieht: 1 = nur die Bildmitte (schnell), 2 = auch das ganze Bild, 3 = ganzes Bild und Ausschnitte (findet Personen und Dinge am Rand sicherer, etwa 4× langsamer). Eine Änderung lässt die Bilder neu ansehen.", "How often the AI looks at each image: 1 = centre only (fast), 2 = also the whole image, 3 = whole image and crops (finds people and things off-centre more reliably, about 4× slower). A change makes it look at the images again."));
+                    ui.label(tr(l, "Gründlichkeit", "Thoroughness"));
+                    let name = match self.detail { 1 => tr(l, "schnell", "fast"), 2 => tr(l, "normal", "normal"), _ => tr(l, "gründlich", "thorough") };
+                    ui.label(egui::RichText::new(name).strong().color(theme::ACCENT));
+                });
+            }
+            ui.add_space(4.0);
+            ui.separator();
+            // 4. Repair: undo, move everything back up
+            ui.label(egui::RichText::new(tr(l, "ZURÜCK", "UNDO")).small().strong().color(theme::MUTED));
+            ui.horizontal_wrapped(|ui| {
                 if ui.add_enabled(!self.running && self.folder.is_some(), egui::Button::new(tr(l, "Letzten Lauf rückgängig", "Undo last run"))).clicked() {
                     let res = execute::undo_last(self.folder.as_ref().unwrap());
                     self.message_ok = res.is_ok();
@@ -972,30 +1098,6 @@ impl App {
                     if ui.button(tr(l, "Abbrechen", "Cancel")).clicked() {
                         self.flat_plan = None;
                     }
-                });
-            }
-            match &self.folder {
-                Some(p) => ui.label(egui::RichText::new(p.display().to_string()).monospace()),
-                None => ui.label(egui::RichText::new(tr(l, "… oder Ordner hierher ziehen", "… or drop a folder here")).color(theme::MUTED)),
-            };
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.label(tr(l, "Ähnlichkeit (Abstand)", "Similarity (distance)"));
-                ui.add(egui::Slider::new(&mut self.threshold, 0..=12)).on_hover_text(tr(l, "Wie verschieden zwei Bilder sein dürfen, um als ähnlich zu gelten: 0 = nur fast identische (z. B. Serienbilder), 12 = auch deutlich verschiedene. Empfohlen: 4–6.", "How different two images may be and still count as similar: 0 = only near-identical (e.g. burst shots), 12 = also clearly different ones. Recommended: 4–6."));
-            });
-            // A clearly visible slide switch (the plain checkbox was hard to see on the dark theme).
-            ui.add_space(4.0);
-            theme::switch(ui, &mut self.by_class, tr(l, "Nach Bildinhalt gruppieren", "Group by content"), tr(l, "EIN", "ON"), tr(l, "AUS", "OFF"))
-                .on_hover_text(tr(l, "Ein lokales KI-Modell (CLIP) sieht sich jedes Bild an; ähnliche Inhalte werden zu Gruppen zusammengefasst und benannt. Nach der Analyse wählst du, welche Gruppen nach motive/<name> verschoben werden.", "A local AI model (CLIP) looks at every image; similar content is put into groups and named. After the analysis you choose which groups are moved into subjects/<name>."));
-            if self.by_class {
-                ui.label(egui::RichText::new(tr(l, "Analysetiefe", "Analysis depth")).strong());
-                ui.horizontal(|ui| {
-                    ui.label(tr(l, "Tempo", "Speed"));
-                    ui.add(egui::Slider::new(&mut self.detail, 1..=3).show_value(false))
-                        .on_hover_text(tr(l, "Wie oft die KI jedes Bild ansieht: 1 = nur die Bildmitte (schnell), 2 = auch das ganze Bild, 3 = ganzes Bild und Ausschnitte (findet Personen und Dinge am Rand sicherer, etwa 4× langsamer). Eine Änderung lässt die Bilder neu ansehen.", "How often the AI looks at each image: 1 = centre only (fast), 2 = also the whole image, 3 = whole image and crops (finds people and things off-centre more reliably, about 4× slower). A change makes it look at the images again."));
-                    ui.label(tr(l, "Gründlichkeit", "Thoroughness"));
-                    let name = match self.detail { 1 => tr(l, "schnell", "fast"), 2 => tr(l, "normal", "normal"), _ => tr(l, "gründlich", "thorough") };
-                    ui.label(egui::RichText::new(name).strong().color(theme::ACCENT));
                 });
             }
         });
