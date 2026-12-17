@@ -72,6 +72,17 @@ pub fn action_button(ui: &mut egui::Ui, enabled: bool, next: bool, text: &str) -
     ui.add_enabled(enabled, b.min_size(egui::vec2(150.0, 30.0)))
 }
 
+/// Action button with the same size as `primary_button`, but quiet: for the step that is not next.
+pub fn secondary_button(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response {
+    ui.add_enabled(
+        enabled,
+        egui::Button::new(egui::RichText::new(text).strong())
+            .fill(Color32::from_rgb(44, 48, 57))
+            .stroke(Stroke::new(1.0_f32, BORDER))
+            .min_size(egui::vec2(120.0, 30.0)),
+    )
+}
+
 /// Large on/off slide switch with a label and ON/OFF text; the whole row is clickable.
 pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str, on_text: &str, off_text: &str) -> egui::Response {
     let resp = ui
@@ -132,4 +143,102 @@ pub fn pill(ui: &mut egui::Ui, color: Color32, text: &str) {
         ui.painter().circle_filled(rect.center(), 5.0, color);
         ui.label(egui::RichText::new(text).color(MUTED));
     });
+}
+
+/// Small slide switch (36 × 20) for settings rows; painted only, the row handles the click.
+fn mini_switch(ui: &egui::Ui, rect: egui::Rect, on: bool, enabled: bool, id: egui::Id) {
+    let t = ui.ctx().animate_bool(id, on);
+    let track = if on { ACCENT } else { Color32::from_rgb(64, 69, 80) };
+    let track = if enabled { track } else { track.gamma_multiply(0.4) };
+    ui.painter().rect_filled(rect, rect.height() / 2.0, track);
+    let r = rect.height() / 2.0 - 3.0;
+    let x = egui::lerp(rect.left() + r + 3.0..=rect.right() - r - 3.0, t);
+    ui.painter().circle_filled(egui::pos2(x, rect.center().y), r, if enabled { Color32::WHITE } else { Color32::from_gray(150) });
+}
+
+/// Settings row: title and a muted description on the left, a switch on the right; the whole row
+/// is clickable and lights up on hover. `on = None` shows a fixed "always" tag instead of a switch.
+pub fn option_row(ui: &mut egui::Ui, on: Option<&mut bool>, title: &str, desc: &str, enabled: bool, always: &str) -> egui::Response {
+    let w = ui.available_width();
+    let pad = egui::vec2(12.0, 9.0);
+    let text_w = w - 2.0 * pad.x - 56.0;
+    let col = |c: Color32| if enabled { c } else { c.gamma_multiply(0.45) };
+    let g_title = ui.painter().layout(title.to_string(), egui::FontId::proportional(14.5), col(Color32::from_gray(235)), text_w);
+    let g_desc = (!desc.is_empty()).then(|| ui.painter().layout(desc.to_string(), egui::FontId::proportional(12.5), col(MUTED), text_w));
+    let h = pad.y * 2.0 + g_title.size().y + g_desc.as_ref().map(|g| g.size().y + 2.0).unwrap_or(0.0);
+    let sense = if enabled && on.is_some() { egui::Sense::click() } else { egui::Sense::hover() };
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), sense);
+    if resp.hovered() && enabled && on.is_some() {
+        ui.painter().rect_filled(rect, 8.0, Color32::from_white_alpha(6));
+    }
+    let mut y = rect.top() + pad.y;
+    ui.painter().galley(egui::pos2(rect.left() + pad.x, y), g_title.clone(), Color32::WHITE);
+    y += g_title.size().y + 2.0;
+    if let Some(g) = g_desc {
+        ui.painter().galley(egui::pos2(rect.left() + pad.x, y), g, Color32::WHITE);
+    }
+    let sw = egui::Rect::from_center_size(egui::pos2(rect.right() - pad.x - 18.0, rect.center().y), egui::vec2(36.0, 20.0));
+    match on {
+        Some(on) => {
+            if resp.clicked() {
+                *on = !*on;
+            }
+            mini_switch(ui, sw, *on, enabled, resp.id.with("sw"));
+        }
+        None => {
+            ui.painter().text(egui::pos2(rect.right() - pad.x, rect.center().y), egui::Align2::RIGHT_CENTER, always, egui::FontId::proportional(12.0), MUTED);
+        }
+    }
+    if enabled && sense == egui::Sense::click() {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        resp
+    }
+}
+
+/// Group of settings rows in a framed box with a small heading above it.
+pub fn section<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.label(egui::RichText::new(title.to_uppercase()).size(11.0).strong().color(MUTED));
+    ui.add_space(4.0);
+    egui::Frame::new()
+        .fill(CARD)
+        .stroke(Stroke::new(1.0_f32, BORDER))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::same(4))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            add(ui)
+        })
+        .inner
+}
+
+/// Thin divider between rows of a section.
+pub fn row_divider(ui: &mut egui::Ui) {
+    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+    ui.painter().hline(r.left() + 12.0..=r.right() - 12.0, r.center().y, Stroke::new(1.0_f32, BORDER));
+}
+
+/// Segmented control: one choice out of a few, the chosen segment filled in the accent colour.
+pub fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, options: &[(T, &str)], enabled: bool) {
+    let seg_w = 96.0;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(seg_w * options.len() as f32, 30.0), egui::Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, 8.0, Color32::from_rgb(24, 26, 31));
+    p.rect_stroke(rect, 8.0, Stroke::new(1.0_f32, BORDER), egui::StrokeKind::Inside);
+    for (k, (v, name)) in options.iter().enumerate() {
+        let r = egui::Rect::from_min_size(rect.min + egui::vec2(seg_w * k as f32, 0.0), egui::vec2(seg_w, 30.0)).shrink(3.0);
+        let resp = ui.interact(r, ui.id().with(("seg", k)), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+        let chosen = *value == *v;
+        if chosen {
+            ui.painter().rect_filled(r, 6.0, if enabled { ACCENT } else { ACCENT.gamma_multiply(0.35) });
+        } else if resp.hovered() && enabled {
+            ui.painter().rect_filled(r, 6.0, Color32::from_white_alpha(10));
+        }
+        let col = if chosen { Color32::from_rgb(8, 30, 26) } else if enabled { Color32::from_gray(210) } else { Color32::from_gray(110) };
+        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, *name, egui::FontId::proportional(13.5), col);
+        if resp.clicked() {
+            *value = *v;
+        }
+    }
 }

@@ -13,6 +13,9 @@ src/
   plan.rs        Build a move plan from the analysis
   classify.rs    Content fingerprint per image (CLIP ViT-B/32 image encoder via ONNX Runtime)
   groups.rs      Automatic content groups: topics from the built-in vocabulary, series via k-means
+  raw.rs         Camera RAW: embedded JPEG previews (TIFF IFDs / SubIFDs, otherwise JPEG marker walk)
+  quality.rs     Culling measurements (sharpness, motion, exposure) and verdicts
+  review.rs      Review view (tiles, large view, background decoding, marks → moves)
   execute.rs     Execute the plan, journal, undo
   pipeline.rs    Steps, progress, cancellation
   gui.rs         egui GUI
@@ -54,7 +57,24 @@ Each stage decides what it can decide with certainty; only the unclear rest goes
 | 4 | Fine 256-bit hash only for the unclear pairs in between | expensive, but rare | Distance ≤ threshold×4 bits: similar |
 | 5 | Content groups (only with `--by-class` or the switch in the GUI), only images that would otherwise stay | expensive (AI), embedding cached | Topic probability ≥ 0.6 → that topic; unsure images: k-means, a uniform cluster (mean similarity ≥ 0.8) joins the topic of its centre; groups smaller than max(3, n/200) are dropped |
 
+| Culling (only with `--cull` or the dialog) | Measurements on the decoded image (during stage 3, or for cached images afterwards) | cheap once decoded; cached | Unusable photos → `rejected/<reason>`; they are never the original of a similar set |
+
 Results of every stage are cached; a new run skips whatever is already known.
+
+## Culling (v0.4)
+
+Only measurements, no model. The image (for RAW files the largest embedded preview) is scaled once to 1536 px on the long side (stage 3 computes the coarse and fine hash, the measurements and the review preview all from this one reduction: shrinking a 24-megapixel photo costs far more than decoding it; 154 NEFs: 14.2 s → 5.6 s), converted to grey and cut into 64 px tiles; tiles whose gradient (RMS) is below 3 grey levels count as sky or noise and are left out.
+
+- **Sharpness**: Laplacian RMS per tile; the photo's value is the mean of its best 1 % of tiles (at least 3). So the sharpest region decides; a subject in focus in front of a deliberately blurred background is kept.
+- **Edge steepness**: second / first derivative in the sharpest 5 % of tiles (≈ 1 / edge width, independent of contrast).
+- **Motion**: the same ratio per direction (0°, 45°, 90°, 135°); directions with little gradient are left out, so stripes and horizons do not count as smear. Softest / steepest direction = balance.
+- **Exposure**: histogram: 1st/99th percentile, share of pixels ≥ 250.
+
+Verdict (normal strictness; loose ×0.8, strict ×1.25 on the sharpness limits): misfire if the brightness spread is < 6 or the brightest 1 % is < 12; underexposed if the brightest 1 % is < 45; overexposed if ≥ 50 % of the pixels are blown out; blurred if the sharpest region is < 10, or < 16 with edge steepness < 0.88; such a photo counts as shaken when its balance is < 0.68.
+
+Calibration: 436 Nikon Z 6II NEFs of a holiday (154 kept and 282 sorted out by LightCraft's sharpness/series check). Normal strictness sorts out 9 of them, all visibly blurred or shaken at 50 % (e.g. a moving baby, a shaken photo in front of a white tree, a scene of pure bokeh); portraits with a soft background stay. LightCraft's 282 were mostly burst duplicates or measured on the whole image; TidyFrame leaves series to “similar images”.
+
+Moves: the review marks become the plan (`Review::moves`): kept → `selected`, sorted out → `rejected/<reason>` (`by_hand` if the user rejected a photo the measurement found usable). Journal and undo as for every move.
 
 Planned along the same pattern (v0.3 and later):
 

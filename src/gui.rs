@@ -57,6 +57,19 @@ pub struct App {
     update_bytes: Arc<std::sync::atomic::AtomicU64>,
     update_download: Arc<Mutex<Option<Result<PathBuf, String>>>>,
     update_downloading: bool,
+    /// Culling: sort out unusable photos, which criteria, how strict (1..3).
+    cull: bool,
+    cull_settings: crate::quality::CullSettings,
+    cull_level: u8,
+    /// Thresholds set with the sliders in the review; used instead of the strictness level.
+    cull_custom: Option<crate::quality::CullSettings>,
+    /// Look for similar images.
+    similar_on: bool,
+    /// The "what should be judged?" dialog before an analysis.
+    criteria_open: bool,
+    /// Culling review after the analysis; `review_open` shows it instead of the overview.
+    review: Option<crate::review::Review>,
+    review_open: bool,
 }
 
 impl App {
@@ -99,6 +112,14 @@ impl App {
             update_bytes: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             update_download: Arc::new(Mutex::new(None)),
             update_downloading: false,
+            cull: true,
+            cull_settings: Default::default(),
+            cull_level: 2,
+            cull_custom: None,
+            similar_on: true,
+            criteria_open: false,
+            review: None,
+            review_open: false,
         }
     }
 
@@ -107,6 +128,8 @@ impl App {
     fn set_folder(&mut self, p: PathBuf) {
         self.folder = Some(p);
         self.report = None;
+        self.review = None;
+        self.review_open = false;
         self.flat_plan = None;
         self.message.clear();
         self.message_ok = false;
@@ -120,12 +143,20 @@ impl App {
         cfg.similar_threshold = self.threshold;
         cfg.by_class = self.by_class;
         cfg.detail = self.detail;
+        cfg.similar = self.similar_on;
+        cfg.cull = self.cull && self.cull_settings.any();
+        cfg.cull_settings = self.effective_cull();
         // Sorting after an analysis: move exactly its plan, with the groups the user accepted under
         // their names, instead of analysing again. The timeline then only runs the last stage.
         let plan = if self.dry_run { None } else { self.report.as_ref().filter(|r| r.dry_run && self.folder.is_some()).map(|rep| self.chosen_plan(rep)) };
         if let Some(rep) = self.report.as_ref().filter(|_| plan.is_some()) {
             cfg.by_class = rep.by_class;
+            cfg.cull = rep.cull;
         }
+        if plan.is_none() {
+            self.review = None;
+        }
+        self.review_open = false;
         let (budget, progress, result) = (self.budget.clone(), self.progress.clone(), self.result.clone());
         self.running = true;
         self.report = None;
@@ -146,6 +177,10 @@ impl App {
         let mut moves = Vec::new();
         let mut groups = Vec::new();
         for m in &rep.moves {
+            // Culling moves come from the review marks below.
+            if matches!(m.bucket, Bucket::Rejected | Bucket::Selected) {
+                continue;
+            }
             if !m.bucket.is_subject() {
                 moves.push(m.clone());
                 continue;
@@ -162,7 +197,160 @@ impl App {
                 groups.push(pipeline::FoundGroup { name: crate::groups::folder_name(name), files: g.files.clone(), cohesion: g.cohesion });
             }
         }
+        if let Some(rv) = self.review.as_ref().filter(|_| rep.cull) {
+            moves.extend(rv.moves(self.lang));
+        } else {
+            moves.extend(rep.moves.iter().filter(|m| m.bucket == Bucket::Rejected).cloned());
+        }
         (moves, rep.scanned, groups)
+    }
+
+    /// Thresholds for the next analysis: the review's sliders if used, else the strictness level;
+    /// the criteria (on/off) always come from the dialog.
+    fn effective_cull(&self) -> crate::quality::CullSettings {
+        let c = self.cull_settings;
+        match self.cull_custom {
+            Some(t) => crate::quality::CullSettings { blur: c.blur, shake: c.shake, dark: c.dark, bright: c.bright, misfire: c.misfire, ..t },
+            None => c.with_strictness(self.cull_level),
+        }
+    }
+
+    /// Number of moves "Sort" would make (chosen groups and the review marks included).
+    fn planned_count(&self) -> usize {
+        self.report.as_ref().map(|r| self.chosen_plan(r).0.len()).unwrap_or(0)
+    }
+
+    /// "What should be judged?": shown when "Analyze" is clicked.
+    fn criteria_dialog(&mut self, ctx: &egui::Context) {
+        if !self.criteria_open {
+            return;
+        }
+        let l = self.lang;
+        let mut start = false;
+        let mut close = false;
+        let frame = egui::Frame::new()
+            .fill(theme::PANEL)
+            .stroke(Stroke::new(1.0_f32, theme::BORDER))
+            .corner_radius(14.0)
+            .shadow(egui::Shadow { offset: [0, 12], blur: 40, spread: 0, color: Color32::from_black_alpha(150) });
+        egui::Modal::new(egui::Id::new("criteria")).frame(frame).backdrop_color(Color32::from_black_alpha(170)).show(ctx, |ui| {
+            let w = 640.0;
+            ui.set_width(w);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            // Header
+            egui::Frame::new().inner_margin(egui::Margin { left: 24, right: 24, top: 20, bottom: 16 }).show(ui, |ui| {
+                ui.set_width(w - 48.0);
+                ui.label(egui::RichText::new(tr(l, "Analyse einrichten", "Set up the analysis")).size(21.0).strong().color(Color32::from_gray(240)));
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(tr(l, "Die Analyse liest nur. Verschoben wird erst, wenn du die Prüfung abschließt oder „Sortieren“ wählst.", "The analysis only reads. Files move only when you finish the review or choose “Sort”.")).size(13.0).color(theme::MUTED));
+            });
+            let (r, _) = ui.allocate_exact_size(Vec2::new(w, 1.0), egui::Sense::hover());
+            ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0_f32, theme::BORDER));
+            // Body
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(24, 18)).show(ui, |ui| {
+                ui.set_width(w - 48.0);
+                let always = tr(l, "immer", "always");
+                theme::section(ui, tr(l, "Aufräumen", "Tidy up"), |ui| {
+                    theme::option_row(ui, None, tr(l, "Exakte Kopien und defekte Dateien", "Exact copies and broken files"), tr(l, "Byte-gleiche Dateien und Bilder, die sich nicht öffnen lassen.", "Byte-identical files and images that cannot be opened."), true, always);
+                    theme::row_divider(ui);
+                    theme::option_row(ui, Some(&mut self.similar_on), tr(l, "Ähnliche Bilder", "Similar images"), tr(l, "Serienbilder, bearbeitete und verkleinerte Fassungen desselben Fotos.", "Bursts, edited and resized versions of the same photo."), true, always);
+                    theme::row_divider(ui);
+                    theme::option_row(ui, Some(&mut self.by_class), tr(l, "Nach Bildinhalt gruppieren", "Group by content"), tr(l, "Ein lokales KI-Modell (CLIP) fasst ähnliche Motive zu benannten Gruppen zusammen.", "A local AI model (CLIP) puts similar subjects into named groups."), true, always);
+                });
+                ui.add_space(18.0);
+                theme::section(ui, tr(l, "Unbrauchbare Fotos", "Unusable photos"), |ui| {
+                    theme::option_row(ui, Some(&mut self.cull), tr(l, "Technisch unbrauchbare Fotos finden", "Find technically unusable photos"), tr(l, "Gemessen, ohne KI. Danach prüfst du jedes Foto selbst.", "Measured, no AI. You then review every photo yourself."), true, always);
+                    let on = self.cull;
+                    let s = &mut self.cull_settings;
+                    let crit: [(&mut bool, &str, &str); 5] = [
+                        (&mut s.blur, tr(l, "Unscharf", "Blurred"), tr(l, "Nirgends im Bild scharf. Ein gewollt unscharfer Hintergrund zählt nicht.", "Sharp nowhere. A deliberately blurred background does not count.")),
+                        (&mut s.shake, tr(l, "Verwackelt", "Shaken"), tr(l, "Bewegungsunschärfe in eine Richtung.", "Motion blur in one direction.")),
+                        (&mut s.dark, tr(l, "Stark unterbelichtet", "Badly underexposed"), tr(l, "Selbst die hellsten Stellen bleiben fast schwarz.", "Even the brightest parts stay almost black.")),
+                        (&mut s.bright, tr(l, "Stark überbelichtet", "Badly overexposed"), tr(l, "Große Teile des Bildes ausgefressen weiß.", "Large parts of the photo blown out white.")),
+                        (&mut s.misfire, tr(l, "Fehlauslösung", "Misfire"), tr(l, "Fast einfarbig, schwarz oder ohne erkennbaren Inhalt.", "Almost one colour, black or without visible content.")),
+                    ];
+                    for (flag, t, d) in crit {
+                        theme::row_divider(ui);
+                        ui.horizontal(|ui| {
+                            ui.add_space(20.0);
+                            ui.vertical(|ui| {
+                                theme::option_row(ui, Some(flag), t, d, on, always);
+                            });
+                        });
+                    }
+                    theme::row_divider(ui);
+                    egui::Frame::new().inner_margin(egui::Margin { left: 32, right: 12, top: 12, bottom: 12 }).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        let dim = |c: Color32| if on { c } else { c.gamma_multiply(0.45) };
+                        if self.cull_custom.is_some() {
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new(tr(l, "Eigene Schwellen aus der Prüfansicht", "Own thresholds from the review")).size(14.5).color(dim(theme::ACCENT)));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui.add_enabled(on, egui::Button::new(tr(l, "Zurücksetzen", "Reset"))).clicked() {
+                                        self.cull_custom = None;
+                                    }
+                                });
+                            });
+                        } else {
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.label(egui::RichText::new(tr(l, "Strenge", "Strictness")).size(14.5).color(dim(Color32::from_gray(235))));
+                                    let d = match self.cull_level {
+                                        1 => tr(l, "Nur eindeutig misslungene Fotos.", "Only clearly failed photos."),
+                                        2 => tr(l, "Ausgewogen, empfohlen.", "Balanced, recommended."),
+                                        _ => tr(l, "Auch grenzwertig weiche Fotos.", "Also borderline soft photos."),
+                                    };
+                                    ui.label(egui::RichText::new(d).size(12.5).color(dim(theme::MUTED)));
+                                });
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    theme::segmented(ui, &mut self.cull_level, &[(1u8, tr(l, "Locker", "Loose")), (2, tr(l, "Normal", "Normal")), (3, tr(l, "Streng", "Strict"))], on);
+                                });
+                            });
+                        }
+                    });
+                });
+            });
+            // Footer
+            egui::Frame::new()
+                .fill(Color32::from_rgb(24, 26, 31))
+                .corner_radius(egui::CornerRadius { nw: 0, ne: 0, sw: 14, se: 14 })
+                .inner_margin(egui::Margin::symmetric(24, 14))
+                .show(ui, |ui| {
+                    ui.set_width(w - 48.0);
+                    ui.horizontal(|ui| {
+                        let s = &self.cull_settings;
+                        let n = [s.blur, s.shake, s.dark, s.bright, s.misfire].iter().filter(|b| **b).count();
+                        let summary = if self.cull {
+                            format!("{} · {n} {}", self.folder.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), tr(l, "Kriterien", "criteria"))
+                        } else {
+                            self.folder.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+                        };
+                        ui.label(egui::RichText::new(summary).size(12.5).color(theme::MUTED));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 10.0;
+                            if theme::primary_button(ui, true, tr(l, "Analyse starten", "Start analysis")).on_hover_text(tr(l, "Eingabetaste", "Enter")).clicked() {
+                                start = true;
+                            }
+                            if ui.add(egui::Button::new(tr(l, "Abbrechen", "Cancel")).min_size(Vec2::new(96.0, 30.0))).on_hover_text("Esc").clicked() {
+                                close = true;
+                            }
+                        });
+                    });
+                });
+        });
+        if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+            start = true;
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            close = true;
+        }
+        if start {
+            self.criteria_open = false;
+            self.dry_run = true;
+            self.start();
+        } else if close {
+            self.criteria_open = false;
+        }
     }
 
     /// Round gauge; the colour changes with the load (green → yellow → red). Inner arc: TidyFrame's share.
@@ -285,15 +473,21 @@ fn open_in_explorer(p: &std::path::Path) -> Result<(), String> {
 /// by its own share, a pulsing head marks the position. Stages that do not run are left out.
 /// Progress beam over the stages of a run. `waiting`: the analysis is finished and only the last
 /// stage ("Move", i.e. "Sort") is still open; nothing runs, so nothing pulses.
-fn timeline(ui: &mut egui::Ui, step: Step, frac: f32, by_class: bool, moving: bool, waiting: bool, l: Lang) {
+#[allow(clippy::too_many_arguments)]
+fn timeline(ui: &mut egui::Ui, step: Step, frac: f32, by_class: bool, cull: bool, moving: bool, waiting: bool, l: Lang) {
     let mut stages: Vec<(&[Step], &str)> = vec![
         (&[Step::Scan], tr(l, "Suchen", "Scan")),
         (&[Step::Quick], tr(l, "Schnell", "Quick")),
         (&[Step::Exact], tr(l, "Inhalt", "Content")),
         (&[Step::Decode], tr(l, "Bild", "Image")),
+    ];
+    if cull {
+        stages.push((&[Step::Cull], tr(l, "Qualität", "Quality")));
+    }
+    stages.extend::<[(&[Step], &str); 1]>([
         // The fine check runs inside the plan, so both share one point.
         (&[Step::Refine, Step::Plan], tr(l, "Fein + Plan", "Fine + plan")),
-    ];
+    ]);
     if by_class {
         stages.push((&[Step::Classify], tr(l, "Gruppen", "Content groups")));
     }
@@ -522,6 +716,13 @@ impl eframe::App for App {
                 Ok(rep) => {
                     if rep.dry_run {
                         self.group_choice = rep.groups.iter().map(|g| (true, g.name.clone())).collect();
+                        // Culling: straight into the review.
+                        if rep.cull && !rep.review.is_empty() {
+                            self.review = Some(crate::review::Review::new(ctx, rep.review.clone(), self.effective_cull()));
+                            self.review_open = true;
+                        }
+                    } else {
+                        self.review = None;
                     }
                     self.report = Some(rep);
                     self.report_at = Some(Instant::now());
@@ -540,6 +741,7 @@ impl eframe::App for App {
             Step::Quick => tr(l, "Stufe 1: Schnellprüfung", "Stage 1: quick check"),
             Step::Exact => tr(l, "Stufe 2: Inhalt vergleichen", "Stage 2: compare content"),
             Step::Decode => tr(l, "Stufe 3: Bilder grob prüfen", "Stage 3: coarse image check"),
+            Step::Cull => tr(l, "Unbrauchbare suchen", "Finding unusable photos"),
             Step::Refine => tr(l, "Stufe 4: unklare Fälle fein prüfen", "Stage 4: fine check of unclear cases"),
             Step::Plan => tr(l, "Planen", "Planning"),
             Step::Classify => tr(l, "Stufe 5: Bildinhalte erkennen", "Stage 5: look at the image content"),
@@ -609,7 +811,28 @@ impl eframe::App for App {
                     self.log_panel(ui);
                 });
         }
+        self.criteria_dialog(ctx);
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::same(16))).show(ctx, |ui| {
+            if self.review_open && !self.running {
+                if let Some(rv) = self.review.as_mut() {
+                    let action = rv.show(ui, l);
+                    if rv.tuned {
+                        // Criteria switched in the review count for the dialog too.
+                        let t = rv.settings;
+                        self.cull_custom = Some(t);
+                        (self.cull_settings.blur, self.cull_settings.shake, self.cull_settings.dark, self.cull_settings.bright, self.cull_settings.misfire) = (t.blur, t.shake, t.dark, t.bright, t.misfire);
+                    }
+                    match action {
+                        crate::review::Action::Close => self.review_open = false,
+                        crate::review::Action::Finish => {
+                            self.dry_run = false;
+                            self.start();
+                        }
+                        crate::review::Action::None => {}
+                    }
+                    return;
+                }
+            }
             if ui.available_width() >= 820.0 {
                 // Wide: two docked columns, each scrolls on its own (no gap on the left).
                 ui.columns(2, |cols| {
@@ -628,40 +851,59 @@ impl eframe::App for App {
 }
 
 impl App {
-    /// Analyze / Sort (or Cancel while running): they sit in the folder card, the header keeps only status and app buttons.
-    fn run_buttons(&mut self, ui: &mut egui::Ui) {
+    /// Analyze / Review / Sort (or Cancel while running): in the header and in the folder panel.
+    /// `rtl`: the header lays out right to left, so the order is reversed there.
+    fn main_actions(&mut self, ui: &mut egui::Ui, rtl: bool) {
         let l = self.lang;
         if self.running {
-            if theme::action_button(ui, true, false, tr(l, "Abbrechen", "Cancel")).clicked() {
+            if theme::secondary_button(ui, true, tr(l, "Abbrechen", "Cancel")).clicked() {
                 self.progress.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
             }
-        } else {
-            // Two steps: first analysis (changes nothing), then sorting (moves into the folders).
-            // Count without the content groups the user did not accept.
-            let n = self
-                .report
-                .as_ref()
-                .map(|r| {
-                    let other = r.moves.iter().filter(|m| !m.bucket.is_subject()).count();
-                    let chosen: usize = r.groups.iter().zip(&self.group_choice).filter(|(_, c)| c.0).map(|(g, _)| g.files.len()).sum();
-                    other + chosen
-                })
-                .unwrap_or(0);
-            let can_sort = self.report.as_ref().map(|r| r.dry_run).unwrap_or(false) && n > 0;
-            if theme::action_button(ui, self.folder.is_some(), !can_sort, tr(l, "Analysieren", "Analyze")).clicked() {
-                self.dry_run = true;
-                self.start();
-            }
-            let sort_label = if can_sort { format!("{} ({n})", tr(l, "Sortieren", "Sort")) } else { tr(l, "Sortieren", "Sort").to_string() };
-            if theme::action_button(ui, can_sort, true, &sort_label).on_hover_text(tr(l, "Verschiebt die gefundenen Dateien in die Ordner. Es wird nichts gelöscht.", "Moves the findings into the folders. Nothing is deleted.")).clicked() {
-                self.dry_run = false;
-                self.start();
+            return;
+        }
+        // Two steps: first analysis (changes nothing), then sorting (moves into the folders).
+        // Count without the content groups the user did not accept.
+        let n = self.planned_count();
+        let can_sort = self.report.as_ref().map(|r| r.dry_run).unwrap_or(false) && n > 0;
+        let mut order = [0u8, 1, 2]; // analyze, review, sort
+        if rtl {
+            order.reverse();
+        }
+        for k in order {
+            match k {
+                0 => {
+                    // The next step is highlighted: Analyze until there is a result, then Sort.
+                    let label = tr(l, "Analysieren", "Analyze");
+                    let b = if can_sort { theme::secondary_button(ui, self.folder.is_some(), label) } else { theme::primary_button(ui, self.folder.is_some(), label) };
+                    if b.on_hover_text(tr(l, "Wählt die Kriterien und sieht alle Bilder an. Verändert nichts.", "Choose the criteria and look at every photo. Changes nothing."))
+                        .clicked()
+                    {
+                        self.criteria_open = true;
+                    }
+                }
+                1 => {
+                    if let Some(rv) = self.review.as_ref().filter(|_| !self.review_open && can_sort) {
+                        let (k, o) = rv.counts();
+                        if theme::secondary_button(ui, true, &format!("{} ({k} / {o})", tr(l, "Prüfen", "Review"))).on_hover_text(tr(l, "Zurück zur Prüfansicht (behalten / aussortiert): jedes Bild markieren.", "Back to the review (kept / sorted out): mark every photo.")).clicked() {
+                            self.review_open = true;
+                        }
+                    }
+                }
+                _ => {
+                    let sort_label = if can_sort { format!("{} ({n})", tr(l, "Sortieren", "Sort")) } else { tr(l, "Sortieren", "Sort").to_string() };
+                    let b = if can_sort { theme::primary_button(ui, true, &sort_label) } else { theme::secondary_button(ui, false, &sort_label) };
+                    if b.on_hover_text(tr(l, "Verschiebt die gefundenen Dateien in die Ordner. Es wird nichts gelöscht.", "Moves the findings into the folders. Nothing is deleted.")).clicked() {
+                        self.dry_run = false;
+                        self.start();
+                    }
+                }
             }
         }
     }
 
     fn header_controls(&mut self, ui: &mut egui::Ui) {
         let l = self.lang;
+        // Analyze / Sort live in the folder panel only (one place, next to the folder).
         ui.selectable_value(&mut self.lang, Lang::En, "EN");
         ui.selectable_value(&mut self.lang, Lang::De, "DE");
         ui.checkbox(&mut self.show_log, tr(l, "Protokoll", "Log"));
@@ -772,13 +1014,61 @@ impl App {
     fn controls(&mut self, ui: &mut egui::Ui) {
         let l = self.lang;
         theme::card(ui, tr(l, "Ordner und Optionen", "Folder and options"), |ui| {
+            // 1. Folder
             ui.horizontal_wrapped(|ui| {
                 if theme::action_button(ui, !self.running, self.folder.is_none(), tr(l, "Ordner wählen …", "Choose folder …")).clicked() {
                     if let Some(p) = rfd::FileDialog::new().pick_folder() {
                         self.set_folder(p);
                     }
                 }
-                if theme::action_button(ui, !self.running && self.folder.is_some(), false, tr(l, "Letzten Lauf rückgängig", "Undo last run")).clicked() {
+                match &self.folder {
+                    Some(p) => ui.label(egui::RichText::new(p.display().to_string()).monospace()),
+                    None => ui.label(egui::RichText::new(tr(l, "… oder Ordner hierher ziehen", "… or drop a folder here")).color(theme::MUTED)),
+                };
+            });
+            // 2. What happens: analyze, review, sort – right below the folder, no trip to the header.
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                self.main_actions(ui, false);
+            });
+            ui.add_space(6.0);
+            ui.separator();
+            // 3. Settings
+            ui.label(egui::RichText::new(tr(l, "EINSTELLUNGEN", "SETTINGS")).small().strong().color(theme::MUTED));
+            ui.horizontal_wrapped(|ui| {
+                ui.label(tr(l, "Ähnlichkeit (Abstand)", "Similarity (distance)"));
+                ui.add(egui::Slider::new(&mut self.threshold, 0..=12)).on_hover_text(tr(l, "Wie verschieden zwei Bilder sein dürfen, um als ähnlich zu gelten: 0 = nur fast identische (z. B. Serienbilder), 12 = auch deutlich verschiedene. Empfohlen: 4–6.", "How different two images may be and still count as similar: 0 = only near-identical (e.g. burst shots), 12 = also clearly different ones. Recommended: 4–6."));
+            });
+            // A clearly visible slide switch (the plain checkbox was hard to see on the dark theme).
+            ui.add_space(4.0);
+            theme::switch(ui, &mut self.by_class, tr(l, "Nach Bildinhalt gruppieren", "Group by content"), tr(l, "EIN", "ON"), tr(l, "AUS", "OFF"))
+                .on_hover_text(tr(l, "Ein lokales KI-Modell (CLIP) sieht sich jedes Bild an; ähnliche Inhalte werden zu Gruppen zusammengefasst und benannt. Nach der Analyse wählst du, welche Gruppen nach motive/<name> verschoben werden.", "A local AI model (CLIP) looks at every image; similar content is put into groups and named. After the analysis you choose which groups are moved into subjects/<name>."));
+            if self.by_class {
+                ui.label(egui::RichText::new(tr(l, "Analysetiefe", "Analysis depth")).strong());
+                ui.horizontal(|ui| {
+                    ui.label(tr(l, "Tempo", "Speed"));
+                    ui.add(egui::Slider::new(&mut self.detail, 1..=3).show_value(false))
+                        .on_hover_text(tr(l, "Wie oft die KI jedes Bild ansieht: 1 = nur die Bildmitte (schnell), 2 = auch das ganze Bild, 3 = ganzes Bild und Ausschnitte (findet Personen und Dinge am Rand sicherer, etwa 4× langsamer). Eine Änderung lässt die Bilder neu ansehen.", "How often the AI looks at each image: 1 = centre only (fast), 2 = also the whole image, 3 = whole image and crops (finds people and things off-centre more reliably, about 4× slower). A change makes it look at the images again."));
+                    ui.label(tr(l, "Gründlichkeit", "Thoroughness"));
+                    let name = match self.detail { 1 => tr(l, "schnell", "fast"), 2 => tr(l, "normal", "normal"), _ => tr(l, "gründlich", "thorough") };
+                    ui.label(egui::RichText::new(name).strong().color(theme::ACCENT));
+                });
+            }
+            ui.add_space(4.0);
+            if ui
+                .horizontal(|ui| theme::action_button(ui, !self.running, false, tr(l, "↺ Standardwerte", "↺ Reset to defaults")))
+                .inner
+                .on_hover_text(tr(l, "Setzt Ähnlichkeit, Gruppen, Analysetiefe und die CPU-/RAM-/GPU-Grenzen auf die Standardwerte zurück.", "Sets similarity, groups, analysis depth and the CPU/RAM/GPU limits back to their defaults."))
+                .clicked()
+            {
+                self.reset_settings();
+            }
+            ui.add_space(4.0);
+            ui.separator();
+            // 4. Repair: undo, move everything back up
+            ui.label(egui::RichText::new(tr(l, "ZURÜCK", "UNDO")).small().strong().color(theme::MUTED));
+            ui.horizontal_wrapped(|ui| {
+                if theme::secondary_button(ui, !self.running && self.folder.is_some(), tr(l, "Letzten Lauf rückgängig", "Undo last run")).clicked() {
                     let res = execute::undo_last(self.folder.as_ref().unwrap());
                     self.message_ok = res.is_ok();
                     self.message = match res {
@@ -787,7 +1077,7 @@ impl App {
                     };
                     self.report = None;
                 }
-                if theme::action_button(ui, !self.running && self.folder.is_some(), false, tr(l, "Alles in Root verschieben …", "Move all to root …"))
+                if theme::secondary_button(ui, !self.running && self.folder.is_some(), tr(l, "Alles in Root verschieben …", "Move all to root …"))
                     .on_hover_text(tr(l, "Holt alle Fotos und Videos aus allen Unterordnern (auch motive/…, aehnlich_pruefen, eigene Ordner) direkt in diesen Ordner und entfernt danach leere Unterordner. Andere Dateien und versteckte Ordner bleiben. So kann neu sortiert werden. Rückgängig möglich.", "Moves every photo and video from all subfolders (also subjects/…, similar_to_review, your own folders) directly into this folder, then removes empty subfolders (other files and hidden folders stay), so you can sort again from scratch. Can be undone."))
                     .clicked()
                 {
@@ -831,41 +1121,6 @@ impl App {
                         self.flat_plan = None;
                     }
                 });
-            }
-            match &self.folder {
-                Some(p) => ui.label(egui::RichText::new(p.display().to_string()).monospace()),
-                None => ui.label(egui::RichText::new(tr(l, "… oder Ordner hierher ziehen", "… or drop a folder here")).color(theme::MUTED)),
-            };
-            ui.add_space(4.0);
-            ui.horizontal(|ui| self.run_buttons(ui));
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.label(tr(l, "Ähnlichkeit (Abstand)", "Similarity (distance)"));
-                ui.add(egui::Slider::new(&mut self.threshold, 0..=12)).on_hover_text(tr(l, "Wie verschieden zwei Bilder sein dürfen, um als ähnlich zu gelten: 0 = nur fast identische (z. B. Serienbilder), 12 = auch deutlich verschiedene. Empfohlen: 4–6.", "How different two images may be and still count as similar: 0 = only near-identical (e.g. burst shots), 12 = also clearly different ones. Recommended: 4–6."));
-            });
-            // A clearly visible slide switch (the plain checkbox was hard to see on the dark theme).
-            ui.add_space(4.0);
-            theme::switch(ui, &mut self.by_class, tr(l, "Nach Bildinhalt gruppieren", "Group by content"), tr(l, "EIN", "ON"), tr(l, "AUS", "OFF"))
-                .on_hover_text(tr(l, "Ein lokales KI-Modell (CLIP) sieht sich jedes Bild an; ähnliche Inhalte werden zu Gruppen zusammengefasst und benannt. Nach der Analyse wählst du, welche Gruppen nach motive/<name> verschoben werden.", "A local AI model (CLIP) looks at every image; similar content is put into groups and named. After the analysis you choose which groups are moved into subjects/<name>."));
-            if self.by_class {
-                ui.label(egui::RichText::new(tr(l, "Analysetiefe", "Analysis depth")).strong());
-                ui.horizontal(|ui| {
-                    ui.label(tr(l, "Tempo", "Speed"));
-                    ui.add(egui::Slider::new(&mut self.detail, 1..=3).show_value(false))
-                        .on_hover_text(tr(l, "Wie oft die KI jedes Bild ansieht: 1 = nur die Bildmitte (schnell), 2 = auch das ganze Bild, 3 = ganzes Bild und Ausschnitte (findet Personen und Dinge am Rand sicherer, etwa 4× langsamer). Eine Änderung lässt die Bilder neu ansehen.", "How often the AI looks at each image: 1 = centre only (fast), 2 = also the whole image, 3 = whole image and crops (finds people and things off-centre more reliably, about 4× slower). A change makes it look at the images again."));
-                    ui.label(tr(l, "Gründlichkeit", "Thoroughness"));
-                    let name = match self.detail { 1 => tr(l, "schnell", "fast"), 2 => tr(l, "normal", "normal"), _ => tr(l, "gründlich", "thorough") };
-                    ui.label(egui::RichText::new(name).strong().color(theme::ACCENT));
-                });
-            }
-            ui.add_space(4.0);
-            if ui
-                .horizontal(|ui| theme::action_button(ui, !self.running, false, tr(l, "↺ Standardwerte", "↺ Reset to defaults")))
-                .inner
-                .on_hover_text(tr(l, "Setzt Ähnlichkeit, Gruppen, Analysetiefe und die CPU-/RAM-/GPU-Grenzen auf die Standardwerte zurück.", "Sets similarity, groups, analysis depth and the CPU/RAM/GPU limits back to their defaults."))
-                .clicked()
-            {
-                self.reset_settings();
             }
         });
         ui.add_space(10.0);
@@ -1122,14 +1377,15 @@ impl App {
                     ui.label(egui::RichText::new(format!("{:.0} %", p.percent())).monospace().size(18.0).strong());
                     ui.label(format!("{done}/{total} · {:.1} {} · {} {}", p.rate(), tr(l, "Bilder/s", "images/s"), tr(l, "Restzeit", "ETA"), eta));
                 });
-                timeline(ui, p.step(), p.percent() / 100.0, self.by_class, !self.dry_run, false, l);
+                timeline(ui, p.step(), p.percent() / 100.0, self.by_class, self.cull, !self.dry_run, false, l);
                 ui.label(egui::RichText::new(p.current.lock().unwrap().clone()).small().color(theme::MUTED));
             });
             ui.add_space(10.0);
         } else if let Some(rep) = &self.report {
             // The finished run keeps its timeline: what already ran is ticked; after an analysis
             // "Move" (= "Sort") is shown as still open.
-            let (by_class, dry, scanned, n) = (rep.by_class, rep.dry_run, rep.scanned, rep.moves.len());
+            let (by_class, cull, dry, scanned) = (rep.by_class, rep.cull, rep.dry_run, rep.scanned);
+            let n = if dry { self.planned_count() } else { rep.moves.len() };
             theme::card(ui, tr(l, "Fortschritt", "Progress"), |ui| {
                 let head = if dry { tr(l, "Analyse fertig", "Analysis done") } else { tr(l, "Fertig", "Done") };
                 let line = if !dry {
@@ -1143,7 +1399,7 @@ impl App {
                     ui.label(egui::RichText::new(head).size(18.0).strong());
                     ui.label(line);
                 });
-                timeline(ui, Step::Done, 1.0, by_class, true, dry && n > 0, l);
+                timeline(ui, Step::Done, 1.0, by_class, cull, true, dry && n > 0, l);
             });
             ui.add_space(10.0);
         } else {
@@ -1158,7 +1414,7 @@ impl App {
                     };
                     ui.label(line);
                 });
-                timeline(ui, Step::Idle, 0.0, self.by_class, true, false, l);
+                timeline(ui, Step::Idle, 0.0, self.by_class, self.cull, true, false, l);
             });
             ui.add_space(10.0);
         }
@@ -1233,7 +1489,18 @@ impl App {
                     tr(l, "Gruppen", "Groups"),
                     tr(l, "motive/…", "subjects/…"),
                 )];
-                let tiles: Vec<_> = tiles.into_iter().chain(subject_tiles.into_iter().filter(|_| rep.by_class)).collect();
+                let (rejected, selected) = match (&self.review, rep.dry_run) {
+                    (Some(rv), true) => {
+                        let (k, o) = rv.counts();
+                        (o, k)
+                    }
+                    _ => (rep.count(Bucket::Rejected), rep.count(Bucket::Selected)),
+                };
+                let cull_tiles = [
+                    (Some(Bucket::Rejected), rejected as f32, Color32::from_rgb(225, 70, 70), tr(l, "Aussortiert", "Rejected"), tr(l, "unbrauchbar", "unusable")),
+                    (Some(Bucket::Selected), selected as f32, Color32::from_rgb(60, 190, 90), tr(l, "Verwendet", "Selected"), tr(l, "brauchbar", "usable")),
+                ];
+                let tiles: Vec<_> = tiles.into_iter().chain(subject_tiles.into_iter().filter(|_| rep.by_class)).chain(cull_tiles.into_iter().filter(|_| rep.cull)).collect();
                 let tip = tr(l, "Klicken: Ordner im Explorer öffnen", "Click to open the folder in Explorer");
                 for row in tiles.chunks(per_row) {
                     ui.horizontal(|ui| {
@@ -1290,8 +1557,8 @@ impl App {
     }
 }
 
-/// Opens the window. `by_class` and `lang` come from the command line (`--by-class`, `--lang`).
-pub fn run(folder: Option<PathBuf>, autostart: bool, by_class: bool, lang: Lang) -> eframe::Result<()> {
+/// Opens the window. `by_class`, `cull` and `lang` come from the command line (`--by-class`, `--cull`, `--lang`).
+pub fn run(folder: Option<PathBuf>, autostart: bool, by_class: bool, cull: bool, lang: Lang) -> eframe::Result<()> {
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1000.0, 640.0])
@@ -1300,7 +1567,7 @@ pub fn run(folder: Option<PathBuf>, autostart: bool, by_class: bool, lang: Lang)
             .with_icon(window_icon()),
         ..Default::default()
     };
-    eframe::run_native(concat!("TidyFrame ", env!("CARGO_PKG_VERSION")), opts, Box::new(move |cc| { crate::theme::apply(&cc.egui_ctx); Ok(Box::new({ let mut a = App::new(folder.clone()); a.autostart = autostart; a.by_class |= by_class; a.lang = lang; a })) }))
+    eframe::run_native(concat!("TidyFrame ", env!("CARGO_PKG_VERSION")), opts, Box::new(move |cc| { crate::theme::apply(&cc.egui_ctx); Ok(Box::new({ let mut a = App::new(folder.clone()); a.autostart = autostart; a.by_class |= by_class; a.cull |= cull; a.lang = lang; a })) }))
 }
 
 /// Window and taskbar icon (the same file that is embedded into the EXE).

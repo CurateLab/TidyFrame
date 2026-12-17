@@ -3,6 +3,7 @@ use crate::execute;
 use crate::hashing::{self, Analysis, Cache, Decoded};
 use crate::log;
 use crate::plan::{self, Item, PlannedMove};
+use crate::quality::{self, Reason};
 use crate::resources::Budget;
 use crate::scan::{self, FileEntry};
 use anyhow::{bail, Result};
@@ -22,6 +23,8 @@ pub enum Step {
     Exact,
     /// Stage 3: decode image, coarse hash
     Decode,
+    /// Culling: measure sharpness and exposure (only on request)
+    Cull,
     /// Stage 4: fine check of unclear pairs
     Refine,
     Plan,
@@ -89,6 +92,25 @@ pub struct Report {
     pub by_class: bool,
     /// Groups found in this run (folder name, files), largest first; all of them are planned.
     pub groups: Vec<FoundGroup>,
+    /// Culling ran.
+    pub cull: bool,
+    /// Culling: every judged photo that is not an exact copy, broken or moved elsewhere, in file
+    /// order, with the verdict; the review view starts from it.
+    pub review: Vec<ReviewItem>,
+}
+
+/// One photo in the culling review.
+#[derive(Debug, Clone)]
+pub struct ReviewItem {
+    pub path: std::path::PathBuf,
+    /// Unusable according to the measurement (or the user's earlier choice), with the reason.
+    pub reason: Option<crate::quality::Reason>,
+    /// Measured values as text (also for usable photos).
+    pub detail: String,
+    /// Cached small upright preview (may be missing).
+    pub thumb: std::path::PathBuf,
+    /// The measurements, so the review can judge again with other thresholds.
+    pub quality: Option<quality::Quality>,
 }
 
 /// A content group found by stage 5, as shown to the user for choosing.
@@ -250,7 +272,8 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
     let Some(res) = par(&pool, &dec, progress, budget, |&i| {
         let _m = budget.acquire_mem(files[i].size);
         let t = std::time::Instant::now();
-        let r = hashing::decode_coarse(&files[i].path);
+        let thumb = cfg.cull.then(|| hashing::thumb_file(&cfg.root, &files[i]));
+        let r = hashing::decode_coarse(&files[i].path, thumb.as_deref());
         log::debug(crate::tr!("Dekodiert: {} ({} KB, {} ms)", "Decoded: {} ({} KB, {} ms)", files[i].path.display(), files[i].size / 1024, t.elapsed().as_millis()));
         r
     }) else {
@@ -258,7 +281,15 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
     };
     for (&i, r) in dec.iter().zip(res) {
         match r {
-            Decoded::Ok(h) => an[i].dhash = h,
+            Decoded::Ok(h, f, q) => {
+                an[i].dhash = h;
+                if f.is_some() {
+                    an[i].fine = f;
+                }
+                if q.is_some() {
+                    an[i].quality = q;
+                }
+            }
             Decoded::Broken => {
                 an[i].broken = true;
                 log::warn(crate::tr!("Defekt oder unlesbar: {}", "Broken or unreadable: {}", files[i].path.display()));
@@ -274,6 +305,63 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
         }
     }
     save(&files, &an);
+
+    // Culling: measurements for the images that were decoded earlier (cache) or with an old version.
+    let mut rejected: HashMap<usize, String> = HashMap::new();
+    let mut verdicts: HashMap<usize, (Option<Reason>, String)> = HashMap::new();
+    if cfg.cull {
+        let todo: Vec<usize> = (0..files.len())
+            .filter(|&i| !skip[i] && !an[i].broken && an[i].quality.is_none_or(|q| q.v != quality::VERSION) && !hashing::is_heif(&files[i].path))
+            .collect();
+        progress.begin(Step::Cull, todo.len());
+        let Some(res) = par(&pool, &todo, progress, budget, |&i| {
+            let _m = budget.acquire_mem(files[i].size.min(64 << 20));
+            *progress.current.lock().unwrap() = files[i].path.display().to_string();
+            hashing::load(&files[i].path).ok().map(|img| {
+                hashing::save_thumb(&img, &files[i].path, &hashing::thumb_file(&cfg.root, &files[i]));
+                quality::measure(&img)
+            })
+        }) else {
+            return cancelled(&files, &an);
+        };
+        for (&i, r) in todo.iter().zip(res) {
+            an[i].quality = r;
+        }
+        save(&files, &an);
+        let s = &cfg.cull_settings;
+        let mut counts: HashMap<Reason, usize> = HashMap::new();
+        let mut judged = 0;
+        for i in 0..files.len() {
+            if skip[i] || an[i].broken {
+                continue;
+            }
+            let Some(q) = an[i].quality else { continue };
+            judged += 1;
+            let measured = quality::verdict(&q, s);
+            let values = quality::values(&q);
+            let v = match (cfg.cull_overrides.get(&files[i].path), measured) {
+                (Some(false), _) => (None, values),
+                (Some(true), Some((r, why))) => (Some(r), why),
+                (Some(true), None) => (Some(Reason::Manual), values),
+                (None, Some((r, why))) => (Some(r), why),
+                (None, None) => (None, values),
+            };
+            if let Some(r) = v.0 {
+                *counts.entry(r).or_default() += 1;
+                rejected.insert(i, r.folder(cfg.lang).to_string());
+            }
+            verdicts.insert(i, v);
+        }
+        let mut c: Vec<_> = counts.into_iter().map(|(r, n)| format!("{} {n}", r.label())).collect();
+        c.sort();
+        log::info(crate::tr!(
+            "Aussortieren: {} Bilder bewertet, {} unbrauchbar ({})",
+            "Culling: {} images judged, {} unusable ({})",
+            judged,
+            rejected.len(),
+            if c.is_empty() { "–".into() } else { c.join(", ") }
+        ));
+    }
 
     // Plan incl. stage 4 (fine check of unclear pairs)
     progress.begin(Step::Plan, 0);
@@ -297,7 +385,7 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
         idx.iter().map(|i| an[*i].fine.or_else(|| m.get(i).copied())).collect()
     };
     let plan_pool = rayon::ThreadPoolBuilder::new().num_threads(budget.threads()).build()?;
-    let moves = plan_pool.install(|| plan::build(&items, cfg.similar_threshold, &fine));
+    let moves = plan_pool.install(|| plan::build_with(&items, cfg.similar_threshold, &fine, &rejected, cfg.similar));
     drop(items);
     for (i, v) in fine_new.into_inner().unwrap() {
         an[i].fine = Some(v);
@@ -315,12 +403,30 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
         }
         save(&files, &an);
     }
+    // Culling review: photos that stay or are unusable (not copies, broken, similar or grouped).
+    let mut review = Vec::new();
+    if cfg.cull {
+        let elsewhere: std::collections::HashSet<&std::path::Path> = moves.iter().filter(|m| m.bucket != Bucket::Rejected).map(|m| m.from.as_path()).collect();
+        let mut idx: Vec<usize> = verdicts.keys().copied().filter(|&i| !elsewhere.contains(files[i].path.as_path())).collect();
+        idx.sort_unstable();
+        for i in idx {
+            let (reason, detail) = verdicts[&i].clone();
+            if reason.is_none() && cfg.cull_move_kept {
+                moves.push(PlannedMove { from: files[i].path.clone(), bucket: Bucket::Selected, keep: None, group: None });
+            }
+            review.push(ReviewItem { path: files[i].path.clone(), reason, detail, thumb: hashing::thumb_file(&cfg.root, &files[i]), quality: an[i].quality });
+        }
+    }
+    let why_cull: HashMap<&std::path::Path, &str> = review.iter().filter(|r| r.reason.is_some()).map(|r| (r.path.as_path(), r.detail.as_str())).collect();
     const SHOWN: usize = 25;
+    let mut hidden = 0;
     for (n, m) in moves.iter().enumerate() {
         let why = match (m.bucket, &m.keep) {
             (Bucket::Duplicates, Some(k)) => crate::tr!("identischer Inhalt wie {}", "identical content to {}", k.display()),
             (Bucket::Similar, Some(k)) => crate::tr!("ähnlich zu {}", "similar to {}", k.display()),
             (b, _) if b.is_subject() => crate::tr!("Inhaltsgruppe", "content group"),
+            (Bucket::Rejected, _) => format!("{}: {}", crate::tr!("unbrauchbar", "unusable"), why_cull.get(m.from.as_path()).copied().unwrap_or("")),
+            (Bucket::Selected, _) => crate::tr!("brauchbar", "usable"),
             _ => crate::tr!("Datei defekt", "file is broken"),
         };
         let mut to = m.bucket.rel(cfg.lang);
@@ -328,18 +434,21 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
             to.push(g);
         }
         let line = format!("{} {} → {} ({why})", crate::tr!("Plan:", "Plan:"), m.from.display(), to.display());
-        if n < SHOWN {
+        // Unusable photos are always listed with their reason.
+        if n < SHOWN || m.bucket == Bucket::Rejected {
             log::info(line);
         } else {
             log::debug(line);
+            hidden += 1;
         }
     }
-    if moves.len() > SHOWN {
-        log::info(crate::tr!("… und {} weitere Verschiebungen (alle sichtbar im Protokoll-Filter „Alles“ bzw. mit --verbose)", "… and {} more moves (all visible with the log filter \"All\" or with --verbose)", moves.len() - SHOWN));
+    if hidden > 0 {
+        log::info(crate::tr!("… und {} weitere Verschiebungen (alle sichtbar im Protokoll-Filter „Alles“ bzw. mit --verbose)", "… and {} more moves (all visible with the log filter \"All\" or with --verbose)", hidden));
     }
     log::info(crate::tr!("Plan fertig: {} Verschiebungen bei {} Bildern", "Plan ready: {} moves among {} images", moves.len(), files.len()));
 
-    let mut report = Report { scanned: files.len(), moves, applied: 0, dry_run: cfg.dry_run, by_class: cfg.by_class, groups: found };
+    drop(why_cull);
+    let mut report = Report { scanned: files.len(), moves, applied: 0, dry_run: cfg.dry_run, by_class: cfg.by_class, groups: found, cull: cfg.cull, review };
     if !cfg.dry_run {
         progress.begin(Step::Move, report.moves.len());
         let applied = execute::run(&cfg.root, cfg.lang, &report.moves, |i, p| {
@@ -371,7 +480,7 @@ pub fn apply(cfg: &Config, moves: Vec<PlannedMove>, scanned: usize, groups: Vec<
     })?;
     log::info(crate::tr!("Verschoben: {} Dateien (Journal in .tidyframe)", "Moved: {} files (journal in .tidyframe)", applied.len()));
     progress.begin(Step::Done, 0);
-    Ok(Report { scanned, moves, applied: applied.len(), dry_run: false, by_class: cfg.by_class, groups })
+    Ok(Report { scanned, moves, applied: applied.len(), dry_run: false, by_class: cfg.by_class, groups, cull: cfg.cull, review: Vec::new() })
 }
 
 /// Stage 5: content fingerprints for the images that would otherwise stay (originals and unique
@@ -585,6 +694,37 @@ mod tests {
         assert_eq!(walkdir::WalkDir::new(&sub).into_iter().flatten().filter(|e| e.file_type().is_file()).count(), 1, "only the chosen file");
         execute::undo_last(r).unwrap();
         assert!(r.join("a.png").exists());
+    }
+
+    #[test]
+    fn cull_dry_run_then_review_choice() {
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        // Sharp: crisp checker; misfire: black frame; blurred: smooth gradient with a little structure.
+        image::GrayImage::from_fn(400, 300, |x, y| image::Luma([if (x / 3 + y / 3) % 2 == 0 { 30 } else { 220 }])).save(r.join("sharp.png")).unwrap();
+        image::GrayImage::from_pixel(400, 300, image::Luma([2])).save(r.join("cap.png")).unwrap();
+        image::GrayImage::from_fn(400, 300, |x, y| image::Luma([(40.0 + 60.0 * ((x as f32 / 40.0).sin() + (y as f32 / 50.0).cos())) as u8])).save(r.join("soft.png")).unwrap();
+        let mut cfg = Config::new(r.to_path_buf());
+        cfg.cull = true;
+        let (b, p) = (Budget::new(50), Arc::new(Progress::default()));
+        let rep = run(&cfg, &b, &p).unwrap();
+        assert!(rep.cull && rep.dry_run && rep.applied == 0);
+        let reason = |rep: &Report, n: &str| rep.review.iter().find(|x| x.path == r.join(n)).unwrap().reason;
+        assert_eq!(reason(&rep, "sharp.png"), None);
+        assert_eq!(reason(&rep, "cap.png"), Some(Reason::Misfire));
+        assert_eq!(reason(&rep, "soft.png"), Some(Reason::Blurred), "{:?}", rep.review);
+        assert!(r.join("cap.png").exists(), "dry run moves nothing");
+        // The review decides: keep the soft one, reject the sharp one; kept photos go to "selected".
+        cfg.cull_overrides = [(r.join("soft.png"), false), (r.join("sharp.png"), true)].into();
+        cfg.cull_move_kept = true;
+        cfg.dry_run = false;
+        let rep = run(&cfg, &b, &p).unwrap();
+        assert_eq!(rep.applied, 3);
+        assert!(r.join("rejected").join("misfire").join("cap.png").exists());
+        assert!(r.join("rejected").join("by_hand").join("sharp.png").exists());
+        assert!(r.join("selected").join("soft.png").exists());
+        assert_eq!(execute::undo_last(r).unwrap(), 3);
+        assert!(r.join("cap.png").exists() && r.join("sharp.png").exists() && r.join("soft.png").exists());
     }
 
     #[test]

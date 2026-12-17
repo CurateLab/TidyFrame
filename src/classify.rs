@@ -99,14 +99,7 @@ pub fn preprocess(img: &image::DynamicImage) -> Vec<f32> {
 
 /// Decodes one file (EXIF orientation applied) and prepares the model inputs; `None` if unreadable.
 pub fn prepare_views(path: &Path, detail: u8) -> Option<Vec<Vec<f32>>> {
-    let bytes = std::fs::read(path).ok()?;
-    let mut img = image::load_from_memory(&bytes).ok()?;
-    img = match exif_orientation(&bytes) {
-        Some(3) => img.rotate180(),
-        Some(6) => img.rotate90(),
-        Some(8) => img.rotate270(),
-        _ => img,
-    };
+    let mut img = crate::hashing::upright(crate::hashing::load(path).ok()?, crate::hashing::orientation(path));
     // Large photos are scaled down first: the views only need 224 pixels.
     if img.width().min(img.height()) > 4 * SIZE {
         img = img.resize(img.width() / 2, img.height() / 2, FilterType::Triangle);
@@ -116,19 +109,12 @@ pub fn prepare_views(path: &Path, detail: u8) -> Option<Vec<Vec<f32>>> {
 
 /// Decodes one file (EXIF orientation applied) and prepares the model input; `None` if unreadable.
 pub fn prepare(path: &Path) -> Option<Vec<f32>> {
-    let bytes = std::fs::read(path).ok()?;
-    let mut img = image::load_from_memory(&bytes).ok()?;
-    img = match exif_orientation(&bytes) {
-        Some(3) => img.rotate180(),
-        Some(6) => img.rotate90(),
-        Some(8) => img.rotate270(),
-        _ => img,
-    };
+    let img = crate::hashing::upright(crate::hashing::load(path).ok()?, crate::hashing::orientation(path));
     Some(preprocess(&img))
 }
 
 /// EXIF orientation (1..8) of a JPEG, if present. Only the cases that matter for a centre crop.
-fn exif_orientation(b: &[u8]) -> Option<u16> {
+pub fn exif_orientation(b: &[u8]) -> Option<u16> {
     let i = b.windows(6).take(65536).position(|w| w == b"Exif\0\0")? + 6;
     let t = b.get(i..)?;
     let le = t.get(0..2)? == b"II";

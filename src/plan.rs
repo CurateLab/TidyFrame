@@ -47,6 +47,18 @@ pub fn best_index(files: &[FileEntry], idxs: &[usize]) -> usize {
 pub type FineHashes<'a> = &'a dyn Fn(&[usize]) -> Vec<Option<[u64; 4]>>;
 
 pub fn build(items: &[Item], threshold: u32, fine: FineHashes) -> Vec<PlannedMove> {
+    build_with(items, threshold, fine, &HashMap::new(), true)
+}
+
+/// RAW and JPEG of the same shot (same folder, same name, different extension) are never "similar".
+fn same_shot(a: &std::path::Path, b: &std::path::Path) -> bool {
+    a.parent() == b.parent() && a.file_stem().map(|s| s.to_ascii_lowercase()) == b.file_stem().map(|s| s.to_ascii_lowercase())
+}
+
+/// Like `build`; `rejected` maps item indices to the culling folder (`rejected/<reason>`). Those
+/// images are planned there (after broken files and exact copies) and are never the original of
+/// a similar set. `similar = false` skips the similarity step.
+pub fn build_with(items: &[Item], threshold: u32, fine: FineHashes, rejected: &HashMap<usize, String>, similar: bool) -> Vec<PlannedMove> {
     let mut moves = Vec::new();
     let mut taken = vec![false; items.len()];
 
@@ -78,6 +90,20 @@ pub fn build(items: &[Item], threshold: u32, fine: FineHashes) -> Vec<PlannedMov
                 taken[i] = true;
             }
         }
+    }
+
+    // Culling: technically unusable photos
+    let mut rej: Vec<(&usize, &String)> = rejected.iter().collect();
+    rej.sort();
+    for (&i, folder) in rej {
+        if i < items.len() && !taken[i] {
+            moves.push(PlannedMove { from: items[i].file.path.clone(), bucket: Bucket::Rejected, keep: None, group: Some(folder.clone()) });
+            taken[i] = true;
+        }
+    }
+    if !similar {
+        moves.sort_by(|a, b| a.from.cmp(&b.from));
+        return moves;
     }
 
     // Similar images (perceptual hash), only among the remaining images
@@ -124,7 +150,7 @@ pub fn build(items: &[Item], threshold: u32, fine: FineHashes) -> Vec<PlannedMov
         let map: HashMap<usize, [u64; 4]> = need.iter().zip(vals).filter_map(|(n, v)| v.map(|v| (*n, v))).collect();
         for (a, b, _) in unsure {
             if let (Some(fa), Some(fb)) = (map.get(a), map.get(b)) {
-                if hamming_fine(fa, fb) <= threshold * 4 {
+                if hamming_fine(fa, fb) <= threshold * 4 && !same_shot(&items[cand[*a]].file.path, &items[cand[*b]].file.path) {
                     links.push((*a, *b));
                     accepted += 1;
                 }
@@ -225,6 +251,31 @@ mod tests {
         assert_eq!(get("c.jpg"), None);
         // Without a fine confirmation nothing is similar, even when the coarse hashes are close.
         let m = build(&items, 6, &|idx| vec![None; idx.len()]);
+        assert!(m.iter().all(|x| x.bucket != Bucket::Similar));
+    }
+
+    #[test]
+    fn rejected_are_planned_and_never_originals() {
+        let v = [
+            mk("a.jpg", 1, "h1", Some(B), false),
+            mk("b.jpg", 2, "h2", Some(B ^ 0b1), false),
+            mk("a_copy.jpg", 3, "h1", Some(B), false),
+            mk("x.NEF", 4, "h4", Some(!B), false),
+            mk("x.JPG", 5, "h5", Some(!B), false),
+        ];
+        let items: Vec<Item> = v.iter().map(|(f, a)| Item { file: f, analysis: a }).collect();
+        let rej: HashMap<usize, String> = [(0, "blurred".to_string())].into();
+        let m = build_with(&items, 6, &|idx| vec![Some([0; 4]); idx.len()], &rej, true);
+        let get = |n: &str| m.iter().find(|x| x.from == std::path::Path::new(n)).cloned();
+        let a = get("a.jpg").unwrap();
+        assert_eq!((a.bucket, a.group.as_deref()), (Bucket::Rejected, Some("blurred")));
+        // a is unusable: b is not "similar to a" and stays; the exact copy still goes to duplicates.
+        assert!(get("b.jpg").is_none());
+        assert_eq!(get("a_copy.jpg").unwrap().bucket, Bucket::Duplicates);
+        // RAW + JPEG of the same shot are not similar.
+        assert!(get("x.JPG").is_none() && get("x.NEF").is_none());
+        // Without the similarity step nothing is similar.
+        let m = build_with(&items, 6, &|idx| vec![Some([0; 4]); idx.len()], &HashMap::new(), false);
         assert!(m.iter().all(|x| x.bucket != Bucket::Similar));
     }
 
