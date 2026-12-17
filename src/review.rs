@@ -498,19 +498,16 @@ impl Review {
             ui.allocate_ui_with_layout(Vec2::new(left_w, avail.y - 8.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                 let rows = vis.len().div_ceil(cols);
                 let mut area = egui::ScrollArea::vertical().id_salt("review_tiles").auto_shrink([false, false]);
+                // show_rows adds the item spacing to every row; without it the position of a
+                // lower row came out too high, so going down the selection left the view.
+                let stride = row_h + ui.spacing().item_spacing.y;
                 if self.follow {
                     if let Some(p) = vis.iter().position(|&i| i == self.sel) {
-                        let top = (p / cols) as f32 * row_h;
-                        let target = if top < self.scroll_y {
-                            Some(top)
-                        } else if top + row_h > self.scroll_y + self.view_h && self.view_h > 0.0 {
-                            Some(top + row_h - self.view_h)
-                        } else {
-                            None
-                        };
-                        if let Some(t) = target {
-                            area = area.vertical_scroll_offset(t.max(0.0));
-                        }
+                        // Keep the chosen photo in the middle, going up as well as down.
+                        let top = (p / cols) as f32 * stride;
+                        let max = (rows as f32 * stride - self.view_h).max(0.0);
+                        let t = if self.view_h > 0.0 { top + row_h / 2.0 - self.view_h / 2.0 } else { top };
+                        area = area.vertical_scroll_offset(t.clamp(0.0, max));
                     }
                     self.follow = false;
                 } else if ui.rect_contains_pointer(ui.max_rect()) {
@@ -518,7 +515,7 @@ impl Review {
                     // whatever widget is under the pointer.
                     let wheel = ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta.y));
                     if wheel != 0.0 {
-                        let max = (rows as f32 * row_h - self.view_h).max(0.0);
+                        let max = (rows as f32 * stride - self.view_h).max(0.0);
                         area = area.vertical_scroll_offset((self.scroll_y - wheel).clamp(0.0, max));
                     }
                 }
@@ -790,8 +787,9 @@ fn turn_icon(p: &egui::Painter, c: egui::Pos2, r: f32, cw: bool) {
     // Mirrored after user feedback: drawn the other way round, the open arc read as the
     // opposite direction next to its button.
     let s = if cw { -1.0 } else { 1.0 };
-    // From the top (-90°) around three quarters.
-    let (a0, a1) = (-std::f32::consts::FRAC_PI_2, -std::f32::consts::FRAC_PI_2 + s * 1.5 * std::f32::consts::PI);
+    // Three quarters of a circle that end at the top (-90°), so the arrow head sits on top.
+    let a1 = -std::f32::consts::FRAC_PI_2;
+    let a0 = a1 - s * 1.5 * std::f32::consts::PI;
     let pts: Vec<egui::Pos2> = (0..=24).map(|k| {
         let a = a0 + (a1 - a0) * k as f32 / 24.0;
         c + Vec2::new(a.cos(), a.sin()) * r
