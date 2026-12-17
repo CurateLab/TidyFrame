@@ -92,6 +92,9 @@ pub struct Config {
     pub similar_threshold: u32,
     /// Stage 5: find content groups and plan them into `subjects/<group>` (only on request).
     pub by_class: bool,
+    /// Thoroughness of the content look (1 fast … 3 thorough): how many views of each image the
+    /// model sees (centre crop; plus the whole image; plus crops along the long side).
+    pub detail: u8,
     /// Groups the user accepted (folder name, files). When set, stage 5 does not search again
     /// but moves exactly these files (only those that would otherwise stay).
     pub groups: Option<Vec<(String, Vec<PathBuf>)>>,
@@ -105,6 +108,7 @@ impl Config {
             lang: Lang::En,
             similar_threshold: 6,
             by_class: false,
+            detail: 2,
             groups: None,
         }
     }

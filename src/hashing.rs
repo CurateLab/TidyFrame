@@ -30,6 +30,9 @@ pub struct Analysis {
     /// Stage 5: content fingerprint (CLIP embedding, f16 base64), only when sorting by subject.
     #[serde(default)]
     pub embed: Option<String>,
+    /// Thoroughness the embedding was made with (0 = old cache, same as 1).
+    #[serde(default)]
+    pub embed_detail: u8,
 }
 
 impl Analysis {

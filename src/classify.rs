@@ -52,6 +52,30 @@ pub fn models_hint() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("models"))
 }
 
+/// Model inputs for one image at the given thoroughness (1..=3):
+/// 1 = centre crop; 2 = plus the whole image (padded square); 3 = whole image plus three crops
+/// along the long side (start, centre, end), so subjects off-centre are seen too.
+pub fn views(img: &image::DynamicImage, detail: u8) -> Vec<Vec<f32>> {
+    let mut out = vec![preprocess(img)];
+    if detail >= 2 {
+        // Whole image on a square canvas (grey padding), nothing cut off.
+        let (w, h) = (img.width().max(1), img.height().max(1));
+        let side = w.max(h);
+        let mut canvas = image::RgbImage::from_pixel(side, side, image::Rgb([124, 116, 104]));
+        image::imageops::overlay(&mut canvas, &img.to_rgb8(), ((side - w) / 2) as i64, ((side - h) / 2) as i64);
+        out.push(preprocess(&image::DynamicImage::ImageRgb8(canvas)));
+    }
+    if detail >= 3 {
+        let (w, h) = (img.width().max(1), img.height().max(1));
+        let s = w.min(h);
+        for k in [0u32, 2] {
+            let (x, y) = if w >= h { ((w - s) * k / 2, 0) } else { (0, (h - s) * k / 2) };
+            out.push(preprocess(&img.crop_imm(x, y, s, s)));
+        }
+    }
+    out
+}
+
 /// CLIP input: shortest side to 224 (bicubic), centre crop 224×224, RGB, CHW, normalised.
 pub fn preprocess(img: &image::DynamicImage) -> Vec<f32> {
     let (w, h) = (img.width().max(1), img.height().max(1));
@@ -71,6 +95,23 @@ pub fn preprocess(img: &image::DynamicImage) -> Vec<f32> {
         }
     }
     out
+}
+
+/// Decodes one file (EXIF orientation applied) and prepares the model inputs; `None` if unreadable.
+pub fn prepare_views(path: &Path, detail: u8) -> Option<Vec<Vec<f32>>> {
+    let bytes = std::fs::read(path).ok()?;
+    let mut img = image::load_from_memory(&bytes).ok()?;
+    img = match exif_orientation(&bytes) {
+        Some(3) => img.rotate180(),
+        Some(6) => img.rotate90(),
+        Some(8) => img.rotate270(),
+        _ => img,
+    };
+    // Large photos are scaled down first: the views only need 224 pixels.
+    if img.width().min(img.height()) > 4 * SIZE {
+        img = img.resize(img.width() / 2, img.height() / 2, FilterType::Triangle);
+    }
+    Some(views(&img, detail))
 }
 
 /// Decodes one file (EXIF orientation applied) and prepares the model input; `None` if unreadable.

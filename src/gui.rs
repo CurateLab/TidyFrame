@@ -17,6 +17,8 @@ pub struct App {
     lang: Lang,
     threshold: u32,
     by_class: bool,
+    /// Thoroughness of the content look (1 fast … 3 thorough).
+    detail: u8,
     limit: usize,
     ram_limit: usize,
     gpu_limit: usize,
@@ -66,6 +68,7 @@ impl App {
             threshold: 6,
             // Content groups are on by default; the switch turns them off.
             by_class: true,
+            detail: 2,
             limit: 75,
             ram_limit: 25,
             gpu_limit: 80,
@@ -116,6 +119,7 @@ impl App {
         cfg.lang = self.lang;
         cfg.similar_threshold = self.threshold;
         cfg.by_class = self.by_class;
+        cfg.detail = self.detail;
         // Sorting after an analysis: move exactly its plan, with the groups the user accepted under
         // their names, instead of analysing again. The timeline then only runs the last stage.
         let plan = if self.dry_run { None } else { self.report.as_ref().filter(|r| r.dry_run && self.folder.is_some()).map(|rep| self.chosen_plan(rep)) };
@@ -295,10 +299,12 @@ fn timeline(ui: &mut egui::Ui, step: Step, frac: f32, by_class: bool, moving: bo
     }
     if moving {
         stages.push((&[Step::Move], tr(l, "Verschieben", "Move")));
+        // Last point: the run is through and the folders can be looked at.
+        stages.push((&[Step::Done], tr(l, "Ansehen", "Review")));
     }
     let n = stages.len() as f32;
     let cur = if waiting {
-        n - 1.0
+        n - 2.0
     } else if step == Step::Done {
         n
     } else {
@@ -322,7 +328,7 @@ fn timeline(ui: &mut egui::Ui, step: Step, frac: f32, by_class: bool, moving: bo
     for (i, (_, name)) in stages.iter().enumerate() {
         let x = x_at(i as f32 + 0.5);
         let done = cur >= i as f32 + 1.0;
-        let active = !waiting && !done && cur >= i as f32;
+        let active = !waiting && step != Step::Idle && !done && cur >= i as f32;
         let (fill, text) = if done {
             (theme::ACCENT, Color32::from_rgb(120, 230, 180))
         } else if active {
@@ -383,15 +389,38 @@ fn stat_tile(ui: &mut egui::Ui, width: f32, value: f32, color: Color32, title: &
 const SERIES_COLORS: [Color32; 4] = [Color32::from_rgb(32, 201, 172), Color32::from_rgb(240, 170, 60), Color32::from_rgb(90, 160, 255), Color32::from_rgb(180, 120, 230)];
 
 /// Large history chart (line plot) with grid, axis and legend.
-fn big_chart(ui: &mut egui::Ui, hist: &[std::collections::VecDeque<f32>; 4], show: &[bool; 4], names: [&str; 4], l: Lang, height: f32) {
-    // Legend with current values (only the signals that are switched on).
+fn big_chart(ui: &mut egui::Ui, hist: &[std::collections::VecDeque<f32>; 4], show: &mut [bool; 4], names: [&str; 4], l: Lang, height: f32) {
+    // Clickable legend with current values: a click hides or shows the signal,
+    // a double click shows this signal alone (and again all of them).
     ui.horizontal_wrapped(|ui| {
-        for i in (0..4).filter(|&i| show[i]) {
+        for i in 0..4 {
             let v = hist[i].back().copied().unwrap_or(0.0);
-            let (dot, _) = ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
-            ui.painter().circle_filled(dot.center(), 4.0, SERIES_COLORS[i]);
-            ui.label(egui::RichText::new(format!("{} {:.0} %", names[i], v)).small());
-            ui.add_space(8.0);
+            let on = show[i];
+            let col = if on { SERIES_COLORS[i] } else { Color32::from_gray(80) };
+            let mut text = egui::RichText::new(format!("{} {:.0} %", names[i], v));
+            text = if on { text.strong() } else { text.strikethrough().color(Color32::from_gray(110)) };
+            let resp = ui
+                .horizontal(|ui| {
+                    let (dot, _) = ui.allocate_exact_size(Vec2::splat(12.0), egui::Sense::hover());
+                    if on {
+                        ui.painter().circle_filled(dot.center(), 5.0, col);
+                    } else {
+                        ui.painter().circle_stroke(dot.center(), 4.5, Stroke::new(1.5_f32, col));
+                    }
+                    ui.label(text);
+                })
+                .response;
+            let resp = ui
+                .interact(resp.rect, ui.id().with(("legend", i)), egui::Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(tr(l, "Klick: ein-/ausblenden · Doppelklick: nur dieses Signal", "Click: show/hide · double click: this signal alone"));
+            if resp.double_clicked() {
+                let alone = (0..4).all(|j| j == i || !show[j]);
+                *show = if alone { [true; 4] } else { std::array::from_fn(|j| j == i) };
+            } else if resp.clicked() {
+                show[i] = !show[i];
+            }
+            ui.add_space(14.0);
         }
     });
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), egui::Sense::hover());
@@ -801,6 +830,16 @@ impl App {
             ui.add_space(4.0);
             theme::switch(ui, &mut self.by_class, tr(l, "Nach Bildinhalt gruppieren", "Group by content"), tr(l, "EIN", "ON"), tr(l, "AUS", "OFF"))
                 .on_hover_text(tr(l, "Ein lokales KI-Modell (CLIP) sieht sich jedes Bild an; ähnliche Inhalte werden zu Gruppen zusammengefasst und benannt. Nach der Analyse wählst du, welche Gruppen nach motive/<name> verschoben werden.", "A local AI model (CLIP) looks at every image; similar content is put into groups and named. After the analysis you choose which groups are moved into subjects/<name>."));
+            if self.by_class {
+                ui.horizontal(|ui| {
+                    ui.label(tr(l, "Tempo", "Speed"));
+                    ui.add(egui::Slider::new(&mut self.detail, 1..=3).show_value(false))
+                        .on_hover_text(tr(l, "Wie oft die KI jedes Bild ansieht: 1 = nur die Bildmitte (schnell), 2 = auch das ganze Bild, 3 = ganzes Bild und Ausschnitte (findet Personen und Dinge am Rand sicherer, etwa 4× langsamer). Eine Änderung lässt die Bilder neu ansehen.", "How often the AI looks at each image: 1 = centre only (fast), 2 = also the whole image, 3 = whole image and crops (finds people and things off-centre more reliably, about 4× slower). A change makes it look at the images again."));
+                    ui.label(tr(l, "Gründlichkeit", "Thoroughness"));
+                    let name = match self.detail { 1 => tr(l, "schnell", "fast"), 2 => tr(l, "normal", "normal"), _ => tr(l, "gründlich", "thorough") };
+                    ui.label(egui::RichText::new(name).strong().color(theme::ACCENT));
+                });
+            }
         });
         ui.add_space(10.0);
         theme::card(ui, tr(l, "Leistung des PCs (blau innen: TidyFrame)", "PC performance (blue inner arc: TidyFrame)"), |ui| {
@@ -857,7 +896,7 @@ impl App {
             ui.add_space(8.0);
             ui.label(egui::RichText::new(tr(l, "Verlauf der letzten 5 Minuten", "History of the last 5 minutes").to_uppercase()).small().color(theme::MUTED).strong());
             let h = (ui.available_height() - 92.0).max(110.0);
-            big_chart(ui, &self.hist, &self.chart_show, ["CPU", "RAM", "GPU", tr(l, "Datenträger", "Disk")], l, h);
+            big_chart(ui, &self.hist, &mut self.chart_show, ["CPU", "RAM", "GPU", tr(l, "Datenträger", "Disk")], l, h);
         });
     }
 
@@ -892,14 +931,9 @@ impl App {
                 });
                 ui.add_space(4.0);
             }
-            // Fixed columns: [folder] [tick + name] [count] [samples], so the rows line up.
+            // Fixed columns: [tick + name] [count] [samples] [folder], so the rows line up.
             egui::Grid::new("groups_grid").num_columns(4).spacing([12.0, 6.0]).min_col_width(0.0).show(ui, |ui| {
                 for (i, (n, cohesion, samples, name)) in groups.iter().enumerate() {
-                    if dry {
-                        ui.label("");
-                    } else if theme::folder_button(ui, tr(l, "Ordner öffnen", "Open folder")).clicked() {
-                        open = Some(name.clone());
-                    }
                     ui.horizontal(|ui| {
                         ui.set_min_width(190.0);
                         if dry {
@@ -924,7 +958,15 @@ impl App {
                                 ui.add_sized([52.0, 52.0], egui::Label::new("…"));
                             }
                         }
+                        // Fill the row up to five samples so the folder buttons stand in one column.
+                        for _ in samples.len()..5 {
+                            ui.add_space(52.0 + ui.spacing().item_spacing.x);
+                        }
                     });
+                    let tip = if dry { tr(l, "Ordner gibt es erst nach „Sortieren“", "The folder exists after “Sort”") } else { tr(l, "Ordner öffnen", "Open folder") };
+                    if theme::folder_button(ui, !dry, tip).clicked() {
+                        open = Some(name.clone());
+                    }
                     ui.end_row();
                 }
             });
@@ -1049,7 +1091,7 @@ impl App {
             theme::card(ui, tr(l, "Fortschritt", "Progress"), |ui| {
                 let head = if dry { tr(l, "Analyse fertig", "Analysis done") } else { tr(l, "Fertig", "Done") };
                 let line = if !dry {
-                    format!("{scanned} {} · {}", tr(l, "Bilder geprüft", "images checked"), tr(l, "sortiert", "sorted"))
+                    format!("{scanned} {} · {} · {}", tr(l, "Bilder geprüft", "images checked"), tr(l, "sortiert", "sorted"), tr(l, "Ordner können jetzt angesehen werden (Ordner-Symbol)", "folders can be reviewed now (folder icon)"))
                 } else if n > 0 {
                     format!("{scanned} {} · {} {n} {}", tr(l, "Bilder geprüft", "images checked"), tr(l, "offen: „Sortieren“ verschiebt", "open: “Sort” moves"), tr(l, "Dateien", "files"))
                 } else {
@@ -1060,6 +1102,21 @@ impl App {
                     ui.label(line);
                 });
                 timeline(ui, Step::Done, 1.0, by_class, true, dry && n > 0, l);
+            });
+            ui.add_space(10.0);
+        } else {
+            // Before the first run the timeline is shown too, with every step still open.
+            theme::card(ui, tr(l, "Fortschritt", "Progress"), |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(tr(l, "Bereit", "Ready")).size(18.0).strong());
+                    let line = if self.folder.is_some() {
+                        tr(l, "noch nichts gelaufen · „Analysieren“ startet", "nothing has run yet · “Analyze” starts")
+                    } else {
+                        tr(l, "noch nichts gelaufen · erst einen Ordner wählen", "nothing has run yet · choose a folder first")
+                    };
+                    ui.label(line);
+                });
+                timeline(ui, Step::Idle, 0.0, self.by_class, true, false, l);
             });
             ui.add_space(10.0);
         }

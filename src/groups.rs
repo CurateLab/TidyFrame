@@ -15,6 +15,8 @@ const MAX_K: usize = 40;
 const SCALE: f32 = 100.0;
 /// An image (or a cluster centre) joins a topic from this probability on.
 const SURE: f32 = 0.6;
+/// Share of people/children from which a person in front of a scene decides the group.
+const PERSON: f32 = 0.025;
 /// A cluster of unsure images counts as a series from this mean similarity on.
 const SERIES: f32 = 0.8;
 
@@ -88,7 +90,20 @@ fn topic_of(v: &[f32]) -> (usize, f32) {
         per[l.topic] += e;
         sum += e;
     }
-    per.iter().enumerate().map(|(t, p)| (t, p / sum)).fold((0, 0.0), |a, b| if b.1 > a.1 { b } else { a })
+    per.iter_mut().for_each(|p| *p /= sum);
+    let best = per.iter().copied().enumerate().fold((0, 0.0), |a, b| if b.1 > a.1 { b } else { a });
+    // A person in the picture counts more than the place: "child on the beach" belongs to the
+    // children, not to the beach. If the best topic is only a scene and people or children have a
+    // clear share, the image goes to them (with the confidence of scene and person together).
+    let topic = |name: &str| voc.topics.iter().position(|t| t.0 == name);
+    let scene = ["beach", "nature", "buildings"].iter().filter_map(|n| topic(n)).any(|t| t == best.0);
+    if scene {
+        let person = ["children", "people"].iter().filter_map(|n| topic(n)).max_by(|&a, &b| per[a].total_cmp(&per[b]));
+        if let Some(pt) = person.filter(|&pt| per[pt] >= PERSON) {
+            return (pt, per[pt] + best.1);
+        }
+    }
+    best
 }
 
 fn mean(emb: &[Vec<f32>], idx: &[usize]) -> Vec<f32> {

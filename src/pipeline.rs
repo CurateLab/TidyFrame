@@ -387,6 +387,7 @@ fn classify_stage(
     progress: &Progress,
 ) -> Result<Option<Vec<FoundGroup>>> {
     use crate::classify::{self, Embedder};
+    let detail = cfg.detail.clamp(1, 3);
     let moved: std::collections::HashSet<std::path::PathBuf> = moves.iter().map(|m| m.from.clone()).collect();
     let stays: Vec<usize> = (0..files.len()).filter(|&i| !an[i].broken && !moved.contains(&files[i].path)).collect();
     if let Some(chosen) = &cfg.groups {
@@ -406,7 +407,9 @@ fn classify_stage(
     let todo: Vec<usize> = stays
         .iter()
         .copied()
-        .filter(|&i| an[i].embed.as_deref().and_then(classify::decode).is_none() && !hashing::is_heif(&files[i].path))
+        .filter(|&i| {
+            (an[i].embed.as_deref().and_then(classify::decode).is_none() || an[i].embed_detail.max(1) != detail) && !hashing::is_heif(&files[i].path)
+        })
         .collect();
     if !todo.is_empty() {
         let (Some(model), Some(_)) = (classify::find_model(), classify::find_runtime()) else {
@@ -459,7 +462,7 @@ fn classify_stage(
             let _m = budget.acquire_mem(files[i].size.max(1 << 20));
             *progress.current.lock().unwrap() = files[i].path.display().to_string();
             // Decode on this CPU worker; only the network run needs a session.
-            let input = classify::prepare(&files[i].path)?;
+            let inputs = classify::prepare_views(&files[i].path, detail)?;
             let mut d = loop {
                 if let Some(d) = free.lock().unwrap().pop() {
                     break d;
@@ -467,7 +470,17 @@ fn classify_stage(
                 std::thread::sleep(std::time::Duration::from_millis(2));
             };
             let t = Instant::now();
-            let r = d.embed(input).ok();
+            // Several views: the mean of their (unit) vectors describes the whole image.
+            let r = inputs.into_iter().map(|v| d.embed(v)).collect::<Result<Vec<_>>>().ok().map(|vs| {
+                let mut m = vec![0f32; vs[0].len()];
+                for v in &vs {
+                    let n = v.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-6);
+                    m.iter_mut().zip(v).for_each(|(a, b)| *a += b / n);
+                }
+                let n = m.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-6);
+                m.iter_mut().for_each(|x| *x /= n);
+                m
+            });
             // GPU slider: pauses between images limit the share (applies live).
             if d.gpu {
                 let p = budget.gpu_percent().clamp(1, 100) as u32;
@@ -480,6 +493,7 @@ fn classify_stage(
         };
         for (&i, r) in todo.iter().zip(res) {
             an[i].embed = r;
+            an[i].embed_detail = detail;
         }
     }
     let with: Vec<(usize, Vec<f32>)> = stays.iter().filter_map(|&i| an[i].embed.as_deref().and_then(classify::decode).map(|v| (i, v))).collect();

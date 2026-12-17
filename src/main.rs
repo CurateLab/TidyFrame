@@ -39,6 +39,9 @@ struct Args {
     /// Find content groups automatically and sort into subjects/<group> / Inhaltsgruppen selbst finden und nach motive/<gruppe> sortieren
     #[arg(long, alias = "classify")]
     by_class: bool,
+    /// Thoroughness of the content look: 1 fast, 2 normal, 3 thorough / Gründlichkeit: 1 schnell, 2 normal, 3 gründlich
+    #[arg(long, default_value_t = 2)]
+    detail: u8,
     /// Show debug log lines / Detail-Protokoll anzeigen
     #[arg(long)]
     verbose: bool,
@@ -98,6 +101,7 @@ fn main() -> anyhow::Result<()> {
     cfg.lang = Lang::parse(&a.lang);
     cfg.similar_threshold = a.threshold.min(12);
     cfg.by_class = a.by_class;
+    cfg.detail = a.detail.clamp(1, 3);
     let budget = Budget::new(a.limit);
     println!("{}", tidyframe::tr!("Rechenkerne: {} von {} ({} %)", "Cores: {} of {} ({} %)", budget.threads(), budget.cores(), budget.percent()));
     let progress = Arc::new(Progress::default());

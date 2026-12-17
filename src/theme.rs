@@ -95,10 +95,17 @@ pub fn badge(ui: &mut egui::Ui, color: Color32, text: &str) -> egui::Response {
 }
 
 /// Small square button with a painted folder symbol.
-pub fn folder_button(ui: &mut egui::Ui, tip: &str) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(30.0, 26.0), egui::Sense::click());
-    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip);
-    let col = if resp.hovered() { ACCENT } else { Color32::from_rgb(200, 170, 90) };
+pub fn folder_button(ui: &mut egui::Ui, enabled: bool, tip: &str) -> egui::Response {
+    let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(30.0, 26.0), sense);
+    let resp = if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }.on_hover_text(tip);
+    let col = if !enabled {
+        Color32::from_gray(85)
+    } else if resp.hovered() {
+        ACCENT
+    } else {
+        Color32::from_rgb(200, 170, 90)
+    };
     let p = ui.painter();
     p.rect_filled(rect, 6.0, if resp.hovered() { Color32::from_rgb(52, 58, 68) } else { Color32::from_rgb(40, 44, 52) });
     let c = rect.center();
