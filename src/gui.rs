@@ -206,8 +206,8 @@ fn stepper(ui: &mut egui::Ui, step: Step, l: Lang) {
 }
 
 /// Kachel mit großer Zahl.
-fn stat_tile(ui: &mut egui::Ui, width: f32, value: f32, color: Color32, title: &str, hint: &str) {
-    egui::Frame::new()
+fn stat_tile(ui: &mut egui::Ui, width: f32, value: f32, color: Color32, title: &str, hint: &str, tip: &str) -> egui::Response {
+    let inner = egui::Frame::new()
         .fill(color.gamma_multiply(0.10))
         .stroke(Stroke::new(1.0_f32, color.gamma_multiply(0.45)))
         .corner_radius(egui::CornerRadius::same(10))
@@ -220,6 +220,11 @@ fn stat_tile(ui: &mut egui::Ui, width: f32, value: f32, color: Color32, title: &
                 ui.add(egui::Label::new(egui::RichText::new(hint).small().color(theme::MUTED)).truncate());
             });
         });
+    let resp = ui.interact(inner.response.rect, egui::Id::new(("tile", title)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip);
+    if resp.hovered() {
+        ui.painter().rect_stroke(inner.response.rect, 10.0, Stroke::new(1.5_f32, color), egui::StrokeKind::Inside);
+    }
+    resp
 }
 
 const SERIES_COLORS: [Color32; 4] = [Color32::from_rgb(32, 201, 172), Color32::from_rgb(240, 170, 60), Color32::from_rgb(90, 160, 255), Color32::from_rgb(180, 120, 230)];
@@ -594,6 +599,7 @@ impl App {
 
     fn results(&mut self, ui: &mut egui::Ui) {
         let l = self.lang;
+        let mut open_bucket: Option<Option<Bucket>> = None;
         if self.running {
             theme::card(ui, tr(l, "Fortschritt", "Progress"), |ui| {
                 stepper(ui, self.progress.step(), l);
@@ -643,15 +649,18 @@ impl App {
                 let per_row = ((avail / 150.0) as usize).clamp(1, 4);
                 let w = (avail - 10.0 * (per_row as f32 - 1.0) - 1.0) / per_row as f32;
                 let tiles = [
-                    (rep.count(Bucket::Duplicates) as f32, Color32::from_rgb(240, 170, 60), tr(l, "Exakte Kopien", "Exact copies"), tr(l, "sicher löschbar", "safe to delete")),
-                    (rep.count(Bucket::Similar) as f32, theme::BLUE, tr(l, "Ähnlich", "Similar"), tr(l, "bitte selbst ansehen", "please review")),
-                    (rep.count(Bucket::Errors) as f32, Color32::from_rgb(235, 90, 90), tr(l, "Defekt", "Broken"), tr(l, "nicht lesbar", "unreadable")),
-                    (stay as f32, Color32::from_rgb(70, 200, 120), tr(l, "Bleiben liegen", "Stay put"), tr(l, "unverändert", "untouched")),
+                    (Some(Bucket::Duplicates), rep.count(Bucket::Duplicates) as f32, Color32::from_rgb(240, 170, 60), tr(l, "Exakte Kopien", "Exact copies"), tr(l, "sicher löschbar", "safe to delete")),
+                    (Some(Bucket::Similar), rep.count(Bucket::Similar) as f32, theme::BLUE, tr(l, "Ähnlich", "Similar"), tr(l, "bitte selbst ansehen", "please review")),
+                    (Some(Bucket::Errors), rep.count(Bucket::Errors) as f32, Color32::from_rgb(235, 90, 90), tr(l, "Defekt", "Broken"), tr(l, "nicht lesbar", "unreadable")),
+                    (None, stay as f32, Color32::from_rgb(70, 200, 120), tr(l, "Bleiben liegen", "Stay put"), tr(l, "unverändert", "untouched")),
                 ];
+                let tip = tr(l, "Klicken: Ordner im Explorer öffnen", "Click to open the folder in Explorer");
                 for row in tiles.chunks(per_row) {
                     ui.horizontal(|ui| {
-                        for (v, c, t, h) in row {
-                            stat_tile(ui, w, v * e, *c, t, h);
+                        for (b, v, c, t, h) in row {
+                            if stat_tile(ui, w, v * e, *c, t, h, tip).clicked() {
+                                open_bucket = Some(*b);
+                            }
                         }
                     });
                 }
@@ -675,6 +684,22 @@ impl App {
             theme::card(ui, tr(l, "Ergebnis", "Result"), |ui| {
                 ui.label(egui::RichText::new(tr(l, "Wähle einen Ordner und erstelle einen Plan. Erst im Trockenlauf wird nichts verändert.", "Choose a folder and create a plan. A dry run changes nothing.")).color(theme::MUTED));
             });
+        }
+        if let (Some(b), Some(root)) = (open_bucket, self.folder.clone()) {
+            // Zielordner der Kategorie (in der Sprache des Laufs oder der aktuellen), sonst der gewählte Ordner selbst.
+            let target = match b {
+                Some(b) => [b.dir(Lang::De), b.dir(Lang::En)].iter().map(|d| root.join(d)).find(|p| p.is_dir()),
+                None => Some(root.clone()),
+            };
+            match target {
+                Some(p) => {
+                    log::info(crate::tr!("Öffne Ordner im Explorer: {}", "Opening folder in Explorer: {}", p.display()));
+                    let _ = std::process::Command::new("explorer").arg(&p).spawn();
+                }
+                None => {
+                    self.message = tr(l, "Dieser Ordner existiert noch nicht: Im Trockenlauf wurde nichts verschoben. Schalte den Trockenlauf aus und sortiere, dann entsteht er.", "This folder does not exist yet: a dry run moves nothing. Turn off the dry run and sort to create it.").to_string();
+                }
+            }
         }
     }
 }
