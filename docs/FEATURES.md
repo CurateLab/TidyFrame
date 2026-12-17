@@ -12,7 +12,7 @@ Status: ✅ available (v0.2) · 🔜 planned v0.3 · 💡 idea
 | Slider “share for TidyFrame” in percent | ✅ | controls threads and batch size, can be changed live |
 | Stage cascade: rough and fast first, finer only when unclear | ✅ | see architecture |
 | Exact duplicates (BLAKE3) | ✅ | full hash only for hits from the quick check |
-| Similar images (perceptual hash, adjustable threshold) | ✅ | |
+| Similar images (perceptual hash, adjustable threshold) | ✅ | 0.4.0: every pair confirmed by the fine hash, no chains, one folder per original, flat images excluded |
 | Detect broken files | ✅ | |
 | Dry run, journal, undo | ✅ | |
 | Move all to root (flatten subfolders, remove empty ones) | ✅ | 0.2.2 |
@@ -28,6 +28,8 @@ Status: ✅ available (v0.2) · 🔜 planned v0.3 · 💡 idea
 | GPU inference (DirectML, any vendor; CPU fallback) | ✅ | 0.2.5; the AI stage about 5× faster on a GTX 1060 |
 | Check for updates (only on click) and one-click install (SHA-256 checked, silent setup, restart) | ✅ | 0.3.1; `--check-update`; source: public repo TidyFrame-releases |
 | Program icon embedded in the EXE, version in the title and `--version` | ✅ | 0.3.1 |
+| Analysis depth for content groups (fast / normal / thorough), person before place | ✅ | 0.4.0; `--detail 1..3`, GUI slider |
+| Timeline from folder to review, clickable chart legend, reset to defaults, next step highlighted | ✅ | 0.4.0 |
 | Watch mode | 💡 | |
 | Installer (Inno Setup) | ✅ | |
 
@@ -36,7 +38,7 @@ Status: ✅ available (v0.2) · 🔜 planned v0.3 · 💡 idea
 | Purpose | English (default) | German (`--lang de`) |
 |---------|-------------------|----------------------|
 | Exact duplicates, safe to delete | `_duplicates_2_delete` | `_duplikate_2_delete` |
-| Similar, review yourself | `similar_to_review` | `aehnlich_zum_pruefen` |
+| Similar, review yourself (one folder per original) | `similar_to_review/<original>` | `aehnlich_zum_pruefen/<original>` |
 | Broken | `errors` | `fehler` |
 | Unusable (culling), by reason | `rejected/blurred`, `rejected/shaken`, `rejected/too_dark`, `rejected/too_bright`, `rejected/misfire`, `rejected/by_hand` | `aussortiert/unscharf`, `aussortiert/verwackelt`, `aussortiert/zu_dunkel`, `aussortiert/zu_hell`, `aussortiert/fehlausloesung`, `aussortiert/manuell` |
 | Kept after the review | `selected` | `verwendet` |

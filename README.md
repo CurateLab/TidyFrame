@@ -13,10 +13,10 @@ TidyFrame tidies up a folder of photos (for example an old phone backup) so that
 | Finding | How it is recognised | Folder (English / German) |
 |---|---|---|
 | **Exact copies** | Same content byte for byte (BLAKE3 hash), no matter the file name. The oldest file (on a tie the one with the shortest path) stays, the copies are moved | `_duplicates_2_delete` / `_duplikate_2_delete` |
-| **Similar images** | Nearly the same picture (perceptual hash): edited, resized or burst shots | `similar_to_review` / `aehnlich_zum_pruefen` |
+| **Similar images** | Nearly the same picture (perceptual hash, every pair confirmed by a fine 256-bit hash): edited, resized or burst shots. No chains: each picture is only grouped with pictures similar to the original itself, and plain or empty-looking images (sky, black frames) are never “similar” | `similar_to_review/<original>` / `aehnlich_zum_pruefen/<original>`, one folder per original |
 | **Broken files** | The image cannot be decoded | `errors` / `fehler` |
 | **Unusable photos** (optional, culling) | Measured, no AI: nowhere sharp (the sharpest region counts, so a subject in focus in front of a deliberately blurred background stays), smeared in one direction (shaken), badly under- or overexposed, misfires (nearly one colour, black, no content). Every verdict with its measured value in the log. You review every photo afterwards | `rejected/<reason>` / `aussortiert/<grund>`, e.g. `aussortiert/unscharf`; the photos you keep after the review: `selected` / `verwendet` |
-| **Content groups** (optional) | A local AI model (CLIP) looks at each image and recognises what it shows. Topics such as documents and receipts, screenshots, food, electronics, people, children, animals, vehicles, nature, beach become groups by themselves when enough photos match them. You decide which groups to keep and how they are called | `subjects/<group>` / `motive/<gruppe>` |
+| **Content groups** (optional) | A local AI model (CLIP) looks at each image and recognises what it shows. Topics such as documents and receipts, screenshots, food, electronics, people, children, animals, vehicles, nature, beach become groups by themselves when enough photos match them. A person in the picture counts more than the place: a child on the beach goes to children, not to beach. **Analysis depth** (fast / normal / thorough) sets how closely the AI looks: thorough also checks the whole image and its edges, so people off-centre are found more reliably (about 4× slower). On by default. You decide which groups to keep and how they are called | `subjects/<group>` / `motive/<gruppe>` |
 | Everything else | Unique pictures without a sure group | stays where it is |
 
 How it works for you:
@@ -42,7 +42,9 @@ More tools:
 - Runs completely offline on your PC: no cloud, no account, no Python. The only network access is “Check for updates”, and only when you click it.
 - Fast in stages: cheap checks first, exact checks only for unclear cases; results are cached, so a second run is quick and an interrupted run continues.
 - AI analysis on the GPU (DirectML, any vendor), with a CPU fallback.
-- Load gauges for CPU, RAM, GPU and disk; sliders decide how much of the PC TidyFrame may use (by default CPU 75 %, GPU 80 %).
+- Load gauges for CPU, RAM, GPU and disk; sliders decide how much of the PC TidyFrame may use (by default CPU 75 %, GPU 80 %). A history chart of the last 5 minutes: click a signal in the legend to hide or show it, double-click to see only that one.
+- A timeline shows every stage from choosing the folder to “Review”: what has run, what is running and what is still open; it stays after the run. The next step (Choose folder → Analyze → Sort) is highlighted.
+- **Reset to defaults** puts all settings back (similarity 6, groups on, analysis depth normal, CPU 75 %, RAM 25 %, GPU 80 %).
 - Log viewer: every decision with its reason, filterable, can be copied and saved; additionally `.tidyframe/log.txt` in the folder.
 - English and German (UI and folder names); switch with EN/DE or `--lang de`.
 - Command line with a live dashboard for scripts.
@@ -70,6 +72,7 @@ tidyframe.exe D:\Photos --cull --apply --cull-move-kept   # move: unusable → r
 tidyframe.exe D:\Photos --gui --start --cull   # GUI: analyse right away and open the review
 tidyframe.exe D:\Photos --limit 50 --lang de --threshold 6 --verbose   # log on stderr
 tidyframe.exe D:\Photos --gui --start --by-class  # open the GUI and analyse right away
+tidyframe.exe D:\Photos --by-class --detail 3     # analysis depth: 1 fast, 2 normal (default), 3 thorough
 tidyframe.exe --check-update          # ask whether a newer version exists
 tidyframe.exe --version
 ```
