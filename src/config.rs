@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-static LANG: AtomicU8 = AtomicU8::new(0);
+static LANG: AtomicU8 = AtomicU8::new(1);
 
 /// Sprache für Protokoll und Konsole (die Oberfläche setzt sie beim Umschalten).
 pub fn set_lang(l: Lang) {
@@ -22,17 +22,17 @@ macro_rules! tr {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Lang {
-    #[default]
     De,
+    #[default]
     En,
 }
 
 impl Lang {
     pub fn parse(s: &str) -> Lang {
-        if s.eq_ignore_ascii_case("en") {
-            Lang::En
-        } else {
+        if s.eq_ignore_ascii_case("de") {
             Lang::De
+        } else {
+            Lang::En
         }
     }
 }
@@ -84,7 +84,7 @@ impl Config {
         Config {
             root,
             dry_run: true,
-            lang: Lang::De,
+            lang: Lang::En,
             similar_threshold: 6,
         }
     }

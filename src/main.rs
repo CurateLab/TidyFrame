@@ -24,7 +24,7 @@ struct Args {
     #[arg(long)]
     undo: bool,
     /// Language of folder names and messages: de or en / Sprache: de oder en
-    #[arg(long, default_value = "de")]
+    #[arg(long, default_value = "en")]
     lang: String,
     /// Share of the PC in percent (1-100) / Anteil des PCs in Prozent
     #[arg(long, default_value_t = 75)]

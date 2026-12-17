@@ -42,7 +42,7 @@ impl App {
         App {
             folder,
             dry_run: true,
-            lang: Lang::De,
+            lang: Lang::En,
             threshold: 6,
             limit: 75,
             ram_limit: 25,
@@ -507,7 +507,7 @@ impl App {
             ui.label(egui::RichText::new(tr(l, "GPU-Anteil wirkt bei der KI-Analyse (v0.2)", "GPU share applies to AI analysis (v0.2)")).small().color(theme::MUTED));
             ui.add_space(8.0);
             ui.label(egui::RichText::new(tr(l, "Verlauf der letzten 5 Minuten", "History of the last 5 minutes").to_uppercase()).small().color(theme::MUTED).strong());
-            let h = (ui.available_height() - 58.0).max(110.0);
+            let h = (ui.available_height() - 72.0).max(110.0);
             big_chart(ui, &self.hist, ["CPU", "RAM", "GPU", tr(l, "Datenträger", "Disk")], l, h);
         });
     }

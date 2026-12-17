@@ -355,7 +355,7 @@ mod tests {
         cfg.dry_run = false;
         let rep = run(&cfg, &b, &p).unwrap();
         assert_eq!(rep.applied, 2);
-        assert!(r.join("fehler/kaputt.jpg").exists());
+        assert!(r.join("errors/kaputt.jpg").exists());
         assert_eq!(execute::undo_last(r).unwrap(), 2);
         assert!(r.join("kaputt.jpg").exists());
     }
