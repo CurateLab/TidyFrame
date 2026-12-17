@@ -384,8 +384,8 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
         let m = fine_new.lock().unwrap();
         idx.iter().map(|i| an[*i].fine.or_else(|| m.get(i).copied())).collect()
     };
-    let plan_pool = rayon::ThreadPoolBuilder::new().num_threads(budget.threads()).build()?;
-    let moves = plan_pool.install(|| plan::build_with(&items, cfg.similar_threshold, &fine, &rejected, cfg.similar));
+    // All cores in the pool; the budget limits how many compare at once, live (CPU slider).
+    let moves = pool.install(|| plan::build_with(&items, cfg.similar_threshold, &fine, &rejected, cfg.similar, Some(budget)));
     drop(items);
     for (i, v) in fine_new.into_inner().unwrap() {
         an[i].fine = Some(v);

@@ -414,24 +414,34 @@ impl App {
                 log::clear();
             }
         });
+        // No separator line: the framed console below sets itself apart and keeps the edges aligned.
+        ui.add_space(2.0);
         let min = self.log_level;
         let follow = self.log_follow;
-        log::with_entries(|all| {
-            let idx: Vec<usize> = (0..all.len()).filter(|&i| all[i].level >= min).collect();
-            let row_h = ui.text_style_height(&egui::TextStyle::Monospace);
-            egui::ScrollArea::both().auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible).stick_to_bottom(follow).show_rows(ui, row_h, idx.len(), |ui, range| {
-                for i in range {
-                    let e = &all[idx[i]];
-                    let col = match e.level {
-                        Level::Error => Color32::LIGHT_RED,
-                        Level::Warn => Color32::from_rgb(230, 190, 60),
-                        Level::Debug => ui.visuals().text_color().gamma_multiply(0.55),
-                        Level::Info => ui.visuals().text_color(),
-                    };
-                    ui.add(egui::Label::new(egui::RichText::new(e.line()).monospace().color(col)).extend());
-                }
+        // Own console box: a darker ground and a frame set the output apart from the controls.
+        egui::Frame::new()
+            .fill(theme::CONSOLE)
+            .stroke(Stroke::new(1.0_f32, theme::BORDER))
+            .corner_radius(egui::CornerRadius::same(8))
+            .inner_margin(egui::Margin::symmetric(10, 6))
+            .show(ui, |ui| {
+                log::with_entries(|all| {
+                    let idx: Vec<usize> = (0..all.len()).filter(|&i| all[i].level >= min).collect();
+                    let row_h = ui.text_style_height(&egui::TextStyle::Monospace);
+                    egui::ScrollArea::both().auto_shrink([false, false]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible).stick_to_bottom(follow).show_rows(ui, row_h, idx.len(), |ui, range| {
+                        for i in range {
+                            let e = &all[idx[i]];
+                            let col = match e.level {
+                                Level::Error => Color32::LIGHT_RED,
+                                Level::Warn => Color32::from_rgb(230, 190, 60),
+                                Level::Debug => ui.visuals().text_color().gamma_multiply(0.55),
+                                Level::Info => ui.visuals().text_color(),
+                            };
+                            ui.add(egui::Label::new(egui::RichText::new(e.line()).monospace().color(col)).extend());
+                        }
+                    });
+                });
             });
-        });
     }
 }
 
@@ -495,6 +505,9 @@ fn timeline(ui: &mut egui::Ui, step: Step, frac: f32, by_class: bool, cull: bool
         stages.push((&[Step::Move], tr(l, "Verschieben", "Move")));
         // Last point: the run is through and the folders can be looked at.
         stages.push((&[Step::Done], tr(l, "Ansehen", "Review")));
+    } else {
+        // Analysis only: the last point shows that the run is through.
+        stages.push((&[Step::Done], tr(l, "Fertig", "Done")));
     }
     let n = stages.len() as f32;
     let cur = if waiting {
@@ -585,8 +598,9 @@ fn stat_tile(ui: &mut egui::Ui, width: f32, value: f32, color: Color32, title: &
 
 const SERIES_COLORS: [Color32; 4] = [Color32::from_rgb(32, 201, 172), Color32::from_rgb(240, 170, 60), Color32::from_rgb(90, 160, 255), Color32::from_rgb(180, 120, 230)];
 
-/// Large history chart (line plot) with grid, axis and legend.
-fn big_chart(ui: &mut egui::Ui, hist: &[std::collections::VecDeque<f32>; 4], show: &mut [bool; 4], names: [&str; 4], l: Lang, height: f32) {
+/// Large history chart (line plot) with grid, axis and legend. It fills the visible height left
+/// below the legend, minus `reserve`, so the time axis is never hidden behind the log panel.
+fn big_chart(ui: &mut egui::Ui, hist: &[std::collections::VecDeque<f32>; 4], show: &mut [bool; 4], names: [&str; 4], l: Lang, reserve: f32) {
     // Clickable legend with current values: a click hides or shows the signal,
     // a double click shows this signal alone (and again all of them).
     ui.horizontal_wrapped(|ui| {
@@ -620,6 +634,11 @@ fn big_chart(ui: &mut egui::Ui, hist: &[std::collections::VecDeque<f32>; 4], sho
             ui.add_space(14.0);
         }
     });
+    // Measured after the legend, which may wrap onto more lines in a narrow window.
+    // Measured against the visible area (the clip rect of the column's scroll area), so the
+    // time axis ends above the log panel however the cards above are laid out.
+    let visible = ui.clip_rect().bottom().min(ui.max_rect().bottom()) - ui.cursor().top();
+    let height = (visible - reserve).max(180.0);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), egui::Sense::hover());
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 8.0, Color32::from_rgb(24, 26, 31));
@@ -760,6 +779,7 @@ impl eframe::App for App {
                     ui.label(egui::RichText::new("TidyFrame").size(20.0).strong());
                     ui.label(egui::RichText::new(concat!("v", env!("CARGO_PKG_VERSION"))).color(theme::MUTED));
                     if app.running {
+                        ui.add(egui::Spinner::new().size(18.0).color(theme::ACCENT));
                         theme::pill(ui, theme::ACCENT, stage);
                     } else if let Some(rep) = &app.report {
                         // Say clearly what is done and what is still open.
@@ -783,7 +803,17 @@ impl eframe::App for App {
                     ui.horizontal(|ui| title(self, ui));
                     ui.horizontal_wrapped(|ui| self.header_controls(ui));
                 }
+                // Full-width bar below the header while a run is active.
+                if self.running {
+                    ui.add_space(6.0);
+                    let bar = egui::ProgressBar::new(self.progress.percent() / 100.0).fill(theme::ACCENT).desired_width(ui.available_width()).desired_height(6.0);
+                    // Without a total yet (still searching) the bar pulses instead of sitting at 0 %.
+                    ui.add(if self.progress.total.load(std::sync::atomic::Ordering::SeqCst) == 0 { bar.animate(true) } else { bar });
+                }
             });
+        if self.running {
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
 
         // Status bar
         egui::TopBottomPanel::bottom("status")
@@ -859,8 +889,27 @@ impl App {
     fn main_actions(&mut self, ui: &mut egui::Ui, rtl: bool) {
         let l = self.lang;
         if self.running {
+            let what = if self.dry_run { tr(l, "Analysiert", "Analyzing") } else { tr(l, "Sortiert", "Sorting") };
+            // Shown as: Cancel, spinner, "Analyzing … 42 %" (added in reverse in the right-to-left header).
+            let status = |ui: &mut egui::Ui, pct: f32| {
+                let text = egui::RichText::new(format!("{what} … {pct:.0} %")).strong().color(theme::ACCENT);
+                if rtl {
+                    ui.label(text);
+                    ui.add(egui::Spinner::new().size(16.0).color(theme::ACCENT));
+                } else {
+                    ui.add(egui::Spinner::new().size(16.0).color(theme::ACCENT));
+                    ui.label(text);
+                }
+            };
+            let pct = self.progress.percent();
+            if rtl {
+                status(ui, pct);
+            }
             if theme::action_button_quiet(ui, true, tr(l, "Abbrechen", "Cancel")).clicked() {
                 self.progress.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            if !rtl {
+                status(ui, pct);
             }
             return;
         }
@@ -1202,8 +1251,8 @@ impl App {
             }
             ui.add_space(8.0);
             ui.label(egui::RichText::new(tr(l, "Verlauf der letzten 5 Minuten", "History of the last 5 minutes").to_uppercase()).small().color(theme::MUTED).strong());
-            let h = (ui.available_height() - 40.0).max(180.0);
-            big_chart(ui, &self.hist, &mut self.chart_show, ["CPU", "RAM", "GPU", tr(l, "Datenträger", "Disk")], l, h);
+            // Room below the chart: the card's inner margin (14), its border and a little air.
+            big_chart(ui, &self.hist, &mut self.chart_show, ["CPU", "RAM", "GPU", tr(l, "Datenträger", "Disk")], l, 24.0);
         });
     }
 

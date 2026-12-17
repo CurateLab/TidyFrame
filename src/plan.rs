@@ -1,6 +1,7 @@
 use crate::config::Bucket;
 use crate::hashing::{hamming, hamming_fine, Analysis};
 use crate::log;
+use crate::resources::Budget;
 use crate::scan::FileEntry;
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -47,7 +48,7 @@ pub fn best_index(files: &[FileEntry], idxs: &[usize]) -> usize {
 pub type FineHashes<'a> = &'a dyn Fn(&[usize]) -> Vec<Option<[u64; 4]>>;
 
 pub fn build(items: &[Item], threshold: u32, fine: FineHashes) -> Vec<PlannedMove> {
-    build_with(items, threshold, fine, &HashMap::new(), true)
+    build_with(items, threshold, fine, &HashMap::new(), true, None)
 }
 
 /// RAW and JPEG of the same shot (same folder, same name, different extension) are never "similar".
@@ -58,7 +59,7 @@ fn same_shot(a: &std::path::Path, b: &std::path::Path) -> bool {
 /// Like `build`; `rejected` maps item indices to the culling folder (`rejected/<reason>`). Those
 /// images are planned there (after broken files and exact copies) and are never the original of
 /// a similar set. `similar = false` skips the similarity step.
-pub fn build_with(items: &[Item], threshold: u32, fine: FineHashes, rejected: &HashMap<usize, String>, similar: bool) -> Vec<PlannedMove> {
+pub fn build_with(items: &[Item], threshold: u32, fine: FineHashes, rejected: &HashMap<usize, String>, similar: bool, budget: Option<&Budget>) -> Vec<PlannedMove> {
     let mut moves = Vec::new();
     let mut taken = vec![false; items.len()];
 
@@ -122,7 +123,10 @@ pub fn build_with(items: &[Item], threshold: u32, fine: FineHashes, rejected: &H
         .flat_map_iter(|a| {
             let ha = hashes[a];
             let hs = &hashes;
+            // Hold a slot in the budget while this row is compared, so the CPU slider acts live.
+            let permit = budget.map(|b| b.acquire());
             ((a + 1)..hs.len()).filter_map(move |b| {
+                let _ = &permit;
                 let d = hamming(ha, hs[b]);
                 if d <= sure {
                     Some((a, b, true))
@@ -265,7 +269,7 @@ mod tests {
         ];
         let items: Vec<Item> = v.iter().map(|(f, a)| Item { file: f, analysis: a }).collect();
         let rej: HashMap<usize, String> = [(0, "blurred".to_string())].into();
-        let m = build_with(&items, 6, &|idx| vec![Some([0; 4]); idx.len()], &rej, true);
+        let m = build_with(&items, 6, &|idx| vec![Some([0; 4]); idx.len()], &rej, true, None);
         let get = |n: &str| m.iter().find(|x| x.from == std::path::Path::new(n)).cloned();
         let a = get("a.jpg").unwrap();
         assert_eq!((a.bucket, a.group.as_deref()), (Bucket::Rejected, Some("blurred")));
@@ -275,7 +279,7 @@ mod tests {
         // RAW + JPEG of the same shot are not similar.
         assert!(get("x.JPG").is_none() && get("x.NEF").is_none());
         // Without the similarity step nothing is similar.
-        let m = build_with(&items, 6, &|idx| vec![Some([0; 4]); idx.len()], &HashMap::new(), false);
+        let m = build_with(&items, 6, &|idx| vec![Some([0; 4]); idx.len()], &HashMap::new(), false, None);
         assert!(m.iter().all(|x| x.bucket != Bucket::Similar));
     }
 
