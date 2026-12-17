@@ -628,7 +628,8 @@ impl eframe::App for App {
 }
 
 impl App {
-    fn header_controls(&mut self, ui: &mut egui::Ui) {
+    /// Analyze / Sort (or Cancel while running): they sit in the folder card, the header keeps only status and app buttons.
+    fn run_buttons(&mut self, ui: &mut egui::Ui) {
         let l = self.lang;
         if self.running {
             if ui.button(tr(l, "Abbrechen", "Cancel")).clicked() {
@@ -647,16 +648,20 @@ impl App {
                 })
                 .unwrap_or(0);
             let can_sort = self.report.as_ref().map(|r| r.dry_run).unwrap_or(false) && n > 0;
+            if ui.add_enabled(self.folder.is_some(), egui::Button::new(tr(l, "Analysieren", "Analyze"))).clicked() {
+                self.dry_run = true;
+                self.start();
+            }
             let sort_label = if can_sort { format!("{} ({n})", tr(l, "Sortieren", "Sort")) } else { tr(l, "Sortieren", "Sort").to_string() };
             if theme::primary_button(ui, can_sort, &sort_label).on_hover_text(tr(l, "Verschiebt die gefundenen Dateien in die Ordner. Es wird nichts gelöscht.", "Moves the findings into the folders. Nothing is deleted.")).clicked() {
                 self.dry_run = false;
                 self.start();
             }
-            if ui.add_enabled(self.folder.is_some(), egui::Button::new(tr(l, "Analysieren", "Analyze"))).clicked() {
-                self.dry_run = true;
-                self.start();
-            }
         }
+    }
+
+    fn header_controls(&mut self, ui: &mut egui::Ui) {
+        let l = self.lang;
         ui.selectable_value(&mut self.lang, Lang::En, "EN");
         ui.selectable_value(&mut self.lang, Lang::De, "DE");
         ui.checkbox(&mut self.show_log, tr(l, "Protokoll", "Log"));
@@ -672,6 +677,16 @@ impl App {
         {
             self.start_update_check(ui.ctx().clone());
         }
+    }
+
+    /// Back to the values a fresh start uses (see `App::new`).
+    fn reset_settings(&mut self) {
+        let d = (6, true, 2, 75, 25, 80);
+        (self.threshold, self.by_class, self.detail, self.limit, self.ram_limit, self.gpu_limit) = d;
+        self.budget.set_percent(self.limit);
+        self.budget.set_ram_percent(self.ram_limit);
+        self.budget.set_gpu_percent(self.gpu_limit);
+        log::info(crate::tr!("Einstellungen auf Standardwerte zurückgesetzt", "Settings reset to defaults"));
     }
 
     fn start_update_check(&mut self, ctx: egui::Context) {
@@ -822,6 +837,8 @@ impl App {
                 None => ui.label(egui::RichText::new(tr(l, "… oder Ordner hierher ziehen", "… or drop a folder here")).color(theme::MUTED)),
             };
             ui.add_space(4.0);
+            ui.horizontal(|ui| self.run_buttons(ui));
+            ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 ui.label(tr(l, "Ähnlichkeit (Abstand)", "Similarity (distance)"));
                 ui.add(egui::Slider::new(&mut self.threshold, 0..=12)).on_hover_text(tr(l, "Wie verschieden zwei Bilder sein dürfen, um als ähnlich zu gelten: 0 = nur fast identische (z. B. Serienbilder), 12 = auch deutlich verschiedene. Empfohlen: 4–6.", "How different two images may be and still count as similar: 0 = only near-identical (e.g. burst shots), 12 = also clearly different ones. Recommended: 4–6."));
@@ -840,6 +857,14 @@ impl App {
                     let name = match self.detail { 1 => tr(l, "schnell", "fast"), 2 => tr(l, "normal", "normal"), _ => tr(l, "gründlich", "thorough") };
                     ui.label(egui::RichText::new(name).strong().color(theme::ACCENT));
                 });
+            }
+            ui.add_space(4.0);
+            if ui
+                .add_enabled(!self.running, egui::Button::new(tr(l, "↺ Standardwerte", "↺ Reset to defaults")))
+                .on_hover_text(tr(l, "Setzt Ähnlichkeit, Gruppen, Analysetiefe und die CPU-/RAM-/GPU-Grenzen auf die Standardwerte zurück.", "Sets similarity, groups, analysis depth and the CPU/RAM/GPU limits back to their defaults."))
+                .clicked()
+            {
+                self.reset_settings();
             }
         });
         ui.add_space(10.0);
