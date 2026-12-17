@@ -448,20 +448,22 @@ impl Review {
             ui.selectable_value(&mut self.filter, Filter::Kept, format!("{} ({kept})", tr("Nur behaltene", "Only kept")));
             ui.separator();
             ui.toggle_value(&mut self.show_tune, tr("Schwellen einstellen …", "Adjust thresholds …"));
-            ui.label(egui::RichText::new(tr("Pfeiltasten blättern · J/Y = behalten · N = aussortieren · Leertaste = umschalten · Strg+Mausrad = Zoom, ziehen = verschieben · H/D = heller/dunkler · L/R = drehen", "Arrow keys move · J/Y = keep · N = sort out · Space = toggle · Ctrl+wheel = zoom, drag = move · H/D = brighter/darker · L/R = turn")).small().color(theme::MUTED));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let label = format!("{} ({kept} → {}, {out} → {})", tr("Prüfung abschließen", "Finish review"), Bucket::Selected.dir(l), Bucket::Rejected.dir(l));
+                // Plain words: the default font has no arrow or tick glyphs.
+                let label = format!("{} ({kept} {} {}, {out} {} {})", tr("Prüfung abschließen", "Finish review"), tr("nach", "to"), Bucket::Selected.dir(l), tr("nach", "to"), Bucket::Rejected.dir(l));
                 if theme::primary_button(ui, true, &label)
                     .on_hover_text(tr("Verschiebt jetzt: behaltene in den Ordner „verwendet“, aussortierte nach „aussortiert/<grund>“. Nichts wird gelöscht; „Letzten Lauf rückgängig“ holt alles zurück.", "Moves now: kept photos into “selected”, sorted-out ones into “rejected/<reason>”. Nothing is deleted; “Undo last run” brings everything back."))
                     .clicked()
                 {
                     action = Action::Finish;
                 }
-                if ui.button(tr("Zur Übersicht", "Back to the overview")).clicked() {
+                if theme::action_button_quiet(ui, true, tr("Zur Übersicht", "Back to the overview")).clicked() {
                     action = Action::Close;
                 }
             });
         });
+        // Key help on its own line, so it never runs into the buttons.
+        ui.label(egui::RichText::new(tr("Pfeiltasten blättern · J/Y = behalten · N = aussortieren · Leertaste = umschalten · Strg+Mausrad = Zoom, ziehen = verschieben · H/D = heller/dunkler · L/R = drehen", "Arrow keys move · J/Y = keep · N = sort out · Space = toggle · Ctrl+wheel = zoom, drag = move · H/D = brighter/darker · L/R = turn")).small().color(theme::MUTED));
         ui.add_space(6.0);
         if self.show_tune {
             self.tune(ui, l);
