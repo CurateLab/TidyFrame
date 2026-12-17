@@ -2,7 +2,7 @@
 //! Each photo is marked ✓ (keep → `selected`) or ✗ (sort out → `rejected/<reason>`); TidyFrame's
 //! measurement sets the first mark, the user decides. Keys: arrows / Page / Home / End move,
 //! J or Y = keep, N = sort out (both go on to the next photo), Space toggles; H / D brighten or
-//! darken the large view (display only, the files stay as they are).
+//! darken the large view, L / R turn it by 90° (display only, the files stay as they are).
 //! Images are decoded on background threads, so moving through the photos stays fluid.
 use crate::config::{Bucket, Lang};
 use crate::hashing;
@@ -155,6 +155,9 @@ pub struct Review {
     big_src: HashMap<PathBuf, Arc<egui::ColorImage>>,
     /// Full-resolution texture (and pixels) of the chosen photo (only while zoomed in).
     full: Option<(PathBuf, egui::TextureHandle, Arc<egui::ColorImage>)>,
+    /// Quarter turns clockwise per photo, set by hand when the automatic (EXIF) rotation is wrong.
+    /// Display only.
+    turn: HashMap<PathBuf, u8>,
     /// Display exposure in stops (0 = as shot); only the view, never the file.
     ev: f32,
     /// Texture with `ev` applied: (photo, full resolution?, ev, texture).
@@ -171,7 +174,7 @@ impl Review {
         let keep = items.iter().map(|i| i.reason.is_none()).collect();
         let manual = vec![false; items.len()];
         let threads = (std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4) / 2).clamp(2, 4);
-        Review { items, keep, manual, settings, tuned: false, show_tune: false, sel: 0, filter: Filter::All, follow: true, scroll_y: 0.0, view_h: 0.0, small: HashMap::new(), big: HashMap::new(), big_src: HashMap::new(), full: None, ev: 0.0, exposed: None, zoom: 1.0, pan: Vec2::ZERO, zoom_for: usize::MAX, loader: Loader::new(ctx.clone(), threads) }
+        Review { items, keep, manual, settings, tuned: false, show_tune: false, sel: 0, filter: Filter::All, follow: true, scroll_y: 0.0, view_h: 0.0, small: HashMap::new(), big: HashMap::new(), big_src: HashMap::new(), turn: HashMap::new(), full: None, ev: 0.0, exposed: None, zoom: 1.0, pan: Vec2::ZERO, zoom_for: usize::MAX, loader: Loader::new(ctx.clone(), threads) }
     }
 
     /// The user's own mark: thresholds no longer change it.
@@ -264,6 +267,20 @@ impl Review {
         }
     }
 
+    /// Turns photo `i` by `d` quarter turns clockwise (3 = one to the left); view only.
+    fn rotate(&mut self, i: usize, d: u8) {
+        if let Some(it) = self.items.get(i) {
+            let q = self.turn.entry(it.path.clone()).or_insert(0);
+            *q = (*q + d) % 4;
+            self.zoom = 1.0;
+            self.pan = Vec2::ZERO;
+        }
+    }
+
+    fn quarter(&self, i: usize) -> u8 {
+        self.items.get(i).and_then(|it| self.turn.get(&it.path)).copied().unwrap_or(0)
+    }
+
     /// (kept, sorted out)
     pub fn counts(&self) -> (usize, usize) {
         let k = self.keep.iter().filter(|k| **k).count();
@@ -336,6 +353,7 @@ impl Review {
         let n = vis.len() as isize;
         let mut step: Option<isize> = None;
         let mut mark: Option<bool> = None;
+        let mut rot: Option<u8> = None;
         ctx.input_mut(|i| {
             let m = egui::Modifiers::NONE;
             if i.consume_key(m, Key::ArrowRight) {
@@ -368,6 +386,12 @@ impl Review {
             if i.consume_key(m, Key::N) {
                 mark = Some(false);
             }
+            if i.consume_key(m, Key::L) {
+                rot = Some(3);
+            }
+            if i.consume_key(m, Key::R) {
+                rot = Some(1);
+            }
             if i.consume_key(m, Key::H) {
                 self.ev = (self.ev + 0.5).min(4.0);
             }
@@ -375,6 +399,9 @@ impl Review {
                 self.ev = (self.ev - 0.5).max(-4.0);
             }
         });
+        if let Some(d) = rot {
+            self.rotate(self.sel, d);
+        }
         if let Some(k) = mark {
             self.set(self.sel, k);
             // On to the next photo (within the filter the marked one may disappear).
@@ -421,7 +448,7 @@ impl Review {
             ui.selectable_value(&mut self.filter, Filter::Kept, format!("{} ({kept})", tr("Nur behaltene", "Only kept")));
             ui.separator();
             ui.toggle_value(&mut self.show_tune, tr("Schwellen einstellen …", "Adjust thresholds …"));
-            ui.label(egui::RichText::new(tr("Pfeiltasten blättern · J/Y = behalten · N = aussortieren · Leertaste = umschalten · Strg+Mausrad = Zoom, ziehen = verschieben · H/D = Ansicht heller/dunkler", "Arrow keys move · J/Y = keep · N = sort out · Space = toggle · Ctrl+wheel = zoom, drag = move · H/D = view brighter/darker")).small().color(theme::MUTED));
+            ui.label(egui::RichText::new(tr("Pfeiltasten blättern · J/Y = behalten · N = aussortieren · Leertaste = umschalten · Strg+Mausrad = Zoom, ziehen = verschieben · H/D = heller/dunkler · L/R = drehen", "Arrow keys move · J/Y = keep · N = sort out · Space = toggle · Ctrl+wheel = zoom, drag = move · H/D = brighter/darker · L/R = turn")).small().color(theme::MUTED));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let label = format!("{} ({kept} → {}, {out} → {})", tr("Prüfung abschließen", "Finish review"), Bucket::Selected.dir(l), Bucket::Rejected.dir(l));
                 if theme::primary_button(ui, true, &label)
@@ -506,10 +533,11 @@ impl Review {
         let img_rect = egui::Rect::from_min_size(rect.min + Vec2::new(6.0, 6.0), Vec2::new(TILE_W - 12.0, TILE_H - 34.0));
         match self.texture(ctx, i) {
             Some(t) => {
-                let sz = t.size_vec2();
+                let q = self.quarter(i);
+                let sz = turned(t.size_vec2(), q);
                 let k = (img_rect.width() / sz.x).min(img_rect.height() / sz.y);
                 let r = egui::Rect::from_center_size(img_rect.center(), sz * k);
-                p.image(t.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+                paint_turned(&p, t.id(), r, q);
             }
             None => {
                 p.text(img_rect.center(), egui::Align2::CENTER_CENTER, "…", egui::FontId::proportional(18.0), theme::MUTED);
@@ -594,7 +622,8 @@ impl Review {
         let mut img_rect = area;
         match tex {
             Some(t) => {
-                let sz = t.size_vec2();
+                let q = self.quarter(i);
+                let sz = turned(t.size_vec2(), q);
                 let fit = sz * (area.width() / sz.x).min(area.height() / sz.y);
                 // Ctrl + mouse wheel: zoom around the mouse pointer; drag: move; double click: fit ↔ 100 %.
                 let hover = resp.hover_pos();
@@ -612,7 +641,7 @@ impl Review {
                 }
                 if resp.double_clicked() {
                     // 100 %: one pixel of the full preview per screen pixel (estimated from the large view).
-                    let native = full.as_ref().map(|f| f.size_vec2().x).unwrap_or(sz.x * if self.big.contains_key(&path) { 3.0 } else { 1.0 });
+                    let native = full.as_ref().map(|f| turned(f.size_vec2(), q).x).unwrap_or(sz.x * if self.big.contains_key(&path) { 3.0 } else { 1.0 });
                     let target = (native / fit.x / ui.ctx().pixels_per_point()).max(1.0);
                     if self.zoom > 1.01 {
                         z = 1.0;
@@ -636,7 +665,7 @@ impl Review {
                     self.pan = Vec2::ZERO;
                 }
                 img_rect = egui::Rect::from_center_size(rect.center() + self.pan, size);
-                p.image(t.id(), img_rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+                paint_turned(&p, t.id(), img_rect, q);
                 if z > 1.2 && full.is_none() {
                     let it = self.items[i].clone();
                     self.loader.request(&it, 2);
@@ -676,6 +705,20 @@ impl Review {
         if mresp.clicked() {
             self.set(i, !keep);
         }
+        // Turn left / right (when the automatic rotation got it wrong); view only.
+        let rr = 17.0;
+        for (k, (d, tip)) in [(3u8, tr("90° nach links drehen (L) – nur Ansicht", "Turn 90° left (L) – view only")), (1u8, tr("90° nach rechts drehen (R) – nur Ansicht", "Turn 90° right (R) – view only"))].into_iter().enumerate() {
+            let bc = egui::pos2(area.left() + 14.0 + rr + k as f32 * (2.0 * rr + 8.0), area.bottom() - 46.0 - rr);
+            let br = ui
+                .interact(egui::Rect::from_center_size(bc, Vec2::splat(2.0 * rr)), ui.id().with(("turn", k)), egui::Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(tip);
+            p.circle_filled(bc, rr, if br.hovered() { Color32::from_black_alpha(200) } else { Color32::from_black_alpha(140) });
+            turn_icon(&p, bc, rr * 0.5, d == 1);
+            if br.clicked() {
+                self.rotate(i, d);
+            }
+        }
         // Info line below.
         let it = &self.items[i];
         ui.add_space(4.0);
@@ -702,6 +745,42 @@ impl Review {
             ui.label(egui::RichText::new(detail).small().color(theme::MUTED));
         });
     }
+}
+
+/// Size of a texture after `q` quarter turns.
+fn turned(sz: Vec2, q: u8) -> Vec2 {
+    if q % 2 == 1 { Vec2::new(sz.y, sz.x) } else { sz }
+}
+
+/// Paints the texture into `rect` turned by `q` quarter turns clockwise.
+fn paint_turned(p: &egui::Painter, tex: egui::TextureId, rect: egui::Rect, q: u8) {
+    let uv = [egui::pos2(0.0, 0.0), egui::pos2(1.0, 0.0), egui::pos2(1.0, 1.0), egui::pos2(0.0, 1.0)];
+    let corners = [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom()];
+    let mut mesh = egui::Mesh::with_texture(tex);
+    for (k, c) in corners.iter().enumerate() {
+        mesh.vertices.push(egui::epaint::Vertex { pos: *c, uv: uv[(k + 4 - q as usize % 4) % 4], color: Color32::WHITE });
+    }
+    mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+    p.add(egui::Shape::mesh(mesh));
+}
+
+/// Round arrow (three quarters of a circle with a head): clockwise for "turn right".
+fn turn_icon(p: &egui::Painter, c: egui::Pos2, r: f32, cw: bool) {
+    let stroke = Stroke::new(2.0_f32, Color32::WHITE);
+    let s = if cw { 1.0 } else { -1.0 };
+    // From the top (-90°) around three quarters.
+    let (a0, a1) = (-std::f32::consts::FRAC_PI_2, -std::f32::consts::FRAC_PI_2 + s * 1.5 * std::f32::consts::PI);
+    let pts: Vec<egui::Pos2> = (0..=24).map(|k| {
+        let a = a0 + (a1 - a0) * k as f32 / 24.0;
+        c + Vec2::new(a.cos(), a.sin()) * r
+    }).collect();
+    p.add(egui::Shape::line(pts, stroke));
+    // Arrow head at the end of the arc, pointing along the turning direction.
+    let e = c + Vec2::new(a1.cos(), a1.sin()) * r;
+    let t = Vec2::new(-a1.sin(), a1.cos()) * s;
+    let nrm = Vec2::new(a1.cos(), a1.sin());
+    let h = 5.0;
+    p.add(egui::Shape::convex_polygon(vec![e + t * h, e - t * h * 0.4 + nrm * h * 0.8, e - t * h * 0.4 - nrm * h * 0.8], Color32::WHITE, Stroke::NONE));
 }
 
 /// Copy of `src` with the exposure changed by `ev` stops (in linear light, so it looks like the
@@ -796,5 +875,17 @@ mod tests {
         assert!(up.pixels[1].r() > 60 && up.pixels[1].g() > 120 && up.pixels[1].b() > 200);
         assert!(down.pixels[1].r() < 60 && down.pixels[1].b() < 200);
         assert_eq!(expose(&src, 0.0).pixels, src.pixels);
+    }
+
+    #[test]
+    fn turning_swaps_the_size_and_cycles() {
+        assert_eq!(turned(Vec2::new(30.0, 20.0), 1), Vec2::new(20.0, 30.0));
+        assert_eq!(turned(Vec2::new(30.0, 20.0), 2), Vec2::new(30.0, 20.0));
+        let ctx = egui::Context::default();
+        let mut rv = Review::new(&ctx, vec![item("a.NEF", None)], CullSettings::default());
+        rv.rotate(0, 3);
+        assert_eq!(rv.quarter(0), 3);
+        rv.rotate(0, 1);
+        assert_eq!(rv.quarter(0), 0);
     }
 }
