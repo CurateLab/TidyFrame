@@ -3,7 +3,7 @@
 ; Build: tools\build_installer.bat
 
 #ifndef AppVersion
-  #define AppVersion "0.2.4"
+  #define AppVersion "0.2.5"
 #endif
 #define AppName "TidyFrame"
 #define AppExe "tidyframe.exe"
@@ -79,6 +79,9 @@ Source: "..\models\yolox_s.onnx"; DestDir: "{app}\models"; Flags: ignoreversion
 Source: "..\models\onnxruntime.dll"; DestDir: "{app}\models"; Flags: ignoreversion
 Source: "..\models\onnxruntime-LICENSE.txt"; DestDir: "{app}\models"; Flags: ignoreversion
 Source: "..\models\onnxruntime-ThirdPartyNotices.txt"; DestDir: "{app}\models"; Flags: ignoreversion
+Source: "..\models\DirectML.dll"; DestDir: "{app}\models"; Flags: ignoreversion
+Source: "..\models\DirectML-LICENSE.txt"; DestDir: "{app}\models"; Flags: ignoreversion
+Source: "..\models\DirectML-ThirdPartyNotices.txt"; DestDir: "{app}\models"; Flags: ignoreversion
 Source: "..\models\README.md"; DestDir: "{app}\models"; Flags: ignoreversion
 
 [Icons]

@@ -21,7 +21,7 @@ Status: ✅ available (v0.2) · 🔜 planned v0.3 · 💡 idea
 | Subjects: people, animals, vehicles, food (YOLOX-S via ONNX Runtime) | ✅ | `--by-class` / GUI switch; the model ships with the installer, not in the repo |
 | Topics via CLIP | 🔜 | local, offline |
 | HEIC decoding without the Windows extension | 🔜 | until then only hash duplicates |
-| GPU inference (DirectML, later CUDA) | 🔜 | code exists (`--features gpu`), DirectML DLL not yet in the installer |
+| GPU inference (DirectML, any vendor; CPU fallback) | ✅ | 0.2.5; subject detection about 5× faster on a GTX 1060 |
 | Watch mode | 💡 | |
 | Installer (Inno Setup) | ✅ | |
 

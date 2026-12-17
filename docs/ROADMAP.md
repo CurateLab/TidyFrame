@@ -2,7 +2,8 @@
 
 - **v0.1.0**: Core (scan, hash, duplicates, similar, errors), dry run, journal/undo, cache, CLI, GUI with load gauges and sliders, DE/EN, Windows build, installer (Inno Setup), GitHub release.
 - **v0.2.0**: Subjects (people, animals, vehicles, food) with YOLOX-S via ONNX Runtime ✅
-- **v0.3.0**: CLIP topics, HEIC, GPU via ONNX Runtime (DirectML DLL in the installer).
+- **v0.2.5**: GPU via ONNX Runtime + DirectML in the installer (done).
+- **v0.3.0**: CLIP topics, HEIC.
 - **v0.4.0**: Watch mode, polish, updated screenshots.
 
 Note: The earlier Python tool (README/SKILL) was not at the given path when the project started; the requirements come from the user's description. Details such as thresholds will be adjusted when comparing with the old tool.
