@@ -351,6 +351,39 @@ fn stat_tile(ui: &mut egui::Ui, width: f32, value: f32, color: Color32, title: &
     resp
 }
 
+/// Clearly visible status: coloured dot, bold phase, detail line below.
+fn status_field(ui: &mut egui::Ui, color: Color32, head: &str, detail: &str) {
+    egui::Frame::new()
+        .fill(color.gamma_multiply(0.12))
+        .stroke(Stroke::new(1.0_f32, color.gamma_multiply(0.55)))
+        .corner_radius(egui::CornerRadius::same(10))
+        .inner_margin(egui::Margin::symmetric(10, 4))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (dot, _) = ui.allocate_exact_size(Vec2::splat(12.0), egui::Sense::hover());
+                ui.painter().circle_filled(dot.center(), 5.0, color);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.label(egui::RichText::new(head).strong().color(color));
+                    ui.label(egui::RichText::new(detail).small().color(theme::MUTED));
+                });
+            });
+        });
+}
+
+/// Small folder icon as a button; returns the click response.
+fn folder_icon_button(ui: &mut egui::Ui, enabled: bool, tip: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(30.0, 26.0), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+    let hover = enabled && resp.hovered();
+    ui.painter().rect_filled(rect, 6.0, if hover { Color32::from_rgb(52, 58, 68) } else { Color32::from_rgb(38, 42, 50) });
+    let col = if !enabled { Color32::from_gray(80) } else if hover { theme::ACCENT } else { Color32::from_gray(190) };
+    let c = rect.center();
+    ui.painter().rect_filled(egui::Rect::from_min_size(Pos2::new(c.x - 8.0, c.y - 6.0), Vec2::new(7.0, 3.0)), 1.0, col);
+    ui.painter().rect_filled(egui::Rect::from_min_size(Pos2::new(c.x - 8.0, c.y - 3.5), Vec2::new(16.0, 10.0)), 2.0, col);
+    let resp = if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
+    resp.on_hover_text(tip)
+}
+
 const SERIES_COLORS: [Color32; 4] = [Color32::from_rgb(32, 201, 172), Color32::from_rgb(240, 170, 60), Color32::from_rgb(90, 160, 255), Color32::from_rgb(180, 120, 230)];
 
 /// Large history chart (line plot) with grid, axis and legend.
@@ -488,12 +521,38 @@ impl eframe::App for App {
                 let title = |app: &Self, ui: &mut egui::Ui| {
                     ui.label(egui::RichText::new("TidyFrame").size(20.0).strong());
                     ui.label(egui::RichText::new(concat!("v", env!("CARGO_PKG_VERSION"))).color(theme::MUTED));
+                    // Clear status: phase and result in one field next to the title.
+                    let green = Color32::from_rgb(60, 190, 90);
+                    let amber = Color32::from_rgb(240, 170, 60);
                     if app.running {
-                        theme::pill(ui, theme::ACCENT, stage);
-                    } else if app.report.is_some() {
-                        theme::pill(ui, Color32::from_rgb(60, 190, 90), tr(l, "Fertig", "Done"));
+                        let sorting = step == Step::Move;
+                        let head = format!(
+                            "{} {:.0} %",
+                            if sorting { tr(l, "Sortiere …", "Sorting …") } else { tr(l, "Analysiere …", "Analyzing …") },
+                            app.progress.percent()
+                        );
+                        status_field(ui, theme::ACCENT, &head, stage);
+                    } else if let Some(r) = app.report.as_ref() {
+                        let n = app.sortable_count();
+                        if r.dry_run && n > 0 {
+                            status_field(
+                                ui,
+                                amber,
+                                tr(l, "Analyse fertig, noch nichts sortiert", "Analysis finished, nothing sorted yet"),
+                                &format!("{n} {} {}", tr(l, "Dateien können sortiert werden:", "files can be sorted:"), tr(l, "auf „Sortieren“ klicken", "click “Sort”")),
+                            );
+                        } else if r.dry_run {
+                            status_field(ui, green, tr(l, "Analyse fertig", "Analysis finished"), tr(l, "Nichts zu sortieren", "Nothing to sort"));
+                        } else {
+                            status_field(
+                                ui,
+                                green,
+                                tr(l, "Sortiert", "Sorted"),
+                                &format!("{} {} {}", r.applied, tr(l, "Dateien verschoben.", "files moved."), tr(l, "Rückgängig möglich.", "Undo is possible.")),
+                            );
+                        }
                     } else {
-                        theme::pill(ui, theme::MUTED, tr(l, "Bereit", "Ready"));
+                        status_field(ui, theme::MUTED, tr(l, "Bereit", "Ready"), tr(l, "Ordner wählen oder hineinziehen", "Choose or drop a folder"));
                     }
                 };
                 if ui.available_width() >= 640.0 {
@@ -555,6 +614,18 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// Files that "Sort" will move: findings plus the content groups the user kept.
+    fn sortable_count(&self) -> usize {
+        self.report
+            .as_ref()
+            .map(|r| {
+                let other = r.moves.iter().filter(|m| !m.bucket.is_subject()).count();
+                let chosen: usize = r.groups.iter().zip(&self.group_choice).filter(|(_, c)| c.0).map(|(g, _)| g.files.len()).sum();
+                other + chosen
+            })
+            .unwrap_or(0)
+    }
+
     fn header_controls(&mut self, ui: &mut egui::Ui) {
         let l = self.lang;
         if self.running {
@@ -564,15 +635,7 @@ impl App {
         } else {
             // Two steps: first analysis (changes nothing), then sorting (moves into the folders).
             // Count without the content groups the user did not accept.
-            let n = self
-                .report
-                .as_ref()
-                .map(|r| {
-                    let other = r.moves.iter().filter(|m| !m.bucket.is_subject()).count();
-                    let chosen: usize = r.groups.iter().zip(&self.group_choice).filter(|(_, c)| c.0).map(|(g, _)| g.files.len()).sum();
-                    other + chosen
-                })
-                .unwrap_or(0);
+            let n = self.sortable_count();
             let can_sort = self.report.as_ref().map(|r| r.dry_run).unwrap_or(false) && n > 0;
             let sort_label = if can_sort { format!("{} ({n})", tr(l, "Sortieren", "Sort")) } else { tr(l, "Sortieren", "Sort").to_string() };
             if theme::primary_button(ui, can_sort, &sort_label).on_hover_text(tr(l, "Verschiebt die gefundenen Dateien in die Ordner. Es wird nichts gelöscht.", "Moves the findings into the folders. Nothing is deleted.")).clicked() {
@@ -842,30 +905,58 @@ impl App {
                 });
                 ui.add_space(4.0);
             }
-            for (i, (n, cohesion, samples, name)) in groups.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    if dry {
-                        let c = &mut self.group_choice[i];
-                        ui.checkbox(&mut c.0, "");
-                        ui.add(egui::TextEdit::singleline(&mut c.1).desired_width(150.0));
-                    } else {
-                        ui.label(egui::RichText::new(name).strong());
-                    }
-                    ui.label(format!("{n} {}", tr(l, "Bilder", "images")))
-                        .on_hover_text(format!("{} {:.0} %", tr(l, "Sicherheit", "Confidence"), cohesion * 100.0));
-                    for p in samples {
-                        if let Some(t) = self.thumb(&ctx, p, &mut budget) {
-                            ui.add(egui::Image::new(&t).fit_to_exact_size(egui::vec2(52.0, 52.0)).corner_radius(4.0))
-                                .on_hover_text(p.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default());
-                        } else {
-                            ui.add_sized([52.0, 52.0], egui::Label::new("…"));
-                        }
-                    }
-                    if !dry && ui.small_button(tr(l, "Ordner öffnen", "Open folder")).clicked() {
-                        open = Some(name.clone());
-                    }
+            // Fixed columns: choice+name | count (right-aligned) | previews (same slots) | folder icon.
+            egui::Grid::new("groups_grid").num_columns(4).spacing([14.0, 8.0]).min_col_width(0.0).show(ui, |ui| {
+                let head = |t: &str| egui::RichText::new(t.to_uppercase()).small().color(theme::MUTED).strong();
+                ui.label(head(tr(l, "Gruppe", "Group")));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.set_min_width(70.0);
+                    ui.label(head(tr(l, "Bilder", "Images")));
                 });
-            }
+                ui.label(head(tr(l, "Vorschau", "Preview")));
+                ui.label("");
+                ui.end_row();
+                for (i, (n, cohesion, samples, name)) in groups.iter().enumerate() {
+                    ui.allocate_ui_with_layout(Vec2::new(210.0, 52.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        if dry {
+                            let c = &mut self.group_choice[i];
+                            ui.checkbox(&mut c.0, "");
+                            ui.add(egui::TextEdit::singleline(&mut c.1).desired_width(160.0));
+                        } else {
+                            ui.add(egui::Label::new(egui::RichText::new(name).strong()).truncate());
+                        }
+                    });
+                    ui.allocate_ui_with_layout(Vec2::new(70.0, 52.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(egui::RichText::new(n.to_string()).monospace())
+                            .on_hover_text(format!("{} {:.0} %", tr(l, "Sicherheit", "Confidence"), cohesion * 100.0));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        // Always six slots of equal size so the previews start at the same x in every row.
+                        for k in 0..6 {
+                            match samples.get(k) {
+                                Some(p) => {
+                                    if let Some(t) = self.thumb(&ctx, p, &mut budget) {
+                                        ui.add(egui::Image::new(&t).fit_to_exact_size(egui::vec2(52.0, 52.0)).corner_radius(4.0))
+                                            .on_hover_text(p.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default());
+                                    } else {
+                                        ui.add_sized([52.0, 52.0], egui::Label::new("…"));
+                                    }
+                                }
+                                None => {
+                                    ui.add_space(52.0);
+                                }
+                            }
+                        }
+                    });
+                    ui.allocate_ui_with_layout(Vec2::new(30.0, 52.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        if folder_icon_button(ui, !dry, tr(l, "Ordner öffnen", "Open folder")).clicked() {
+                            open = Some(name.clone());
+                        }
+                    });
+                    ui.end_row();
+                }
+            });
         });
         ui.add_space(10.0);
         if let (Some(g), Some(root)) = (open, self.folder.clone()) {
@@ -1117,7 +1208,8 @@ pub fn run(folder: Option<PathBuf>, autostart: bool, by_class: bool, lang: Lang)
             .with_icon(window_icon()),
         ..Default::default()
     };
-    eframe::run_native(concat!("TidyFrame ", env!("CARGO_PKG_VERSION")), opts, Box::new(move |cc| { crate::theme::apply(&cc.egui_ctx); Ok(Box::new({ let mut a = App::new(folder.clone()); a.autostart = autostart; a.by_class = by_class; a.lang = lang; a })) }))
+    eframe::run_native(concat!("TidyFrame ", env!("CARGO_PKG_VERSION")), opts, Box::new(move |cc| { crate::theme::apply(&cc.egui_ctx); Ok(Box::new({ let mut a = App::new(folder.clone()); a.autostart = autostart; a.by_class = by_class; a.lang = lang;
+        a })) }))
 }
 
 /// Window and taskbar icon (the same file that is embedded into the EXE).
