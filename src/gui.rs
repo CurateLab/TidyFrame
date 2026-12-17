@@ -372,6 +372,7 @@ impl eframe::App for App {
             .show(ctx, |ui| {
                 let title = |app: &Self, ui: &mut egui::Ui| {
                     ui.label(egui::RichText::new("TidyFrame").size(20.0).strong());
+                    ui.label(egui::RichText::new(concat!("v", env!("CARGO_PKG_VERSION"))).color(theme::MUTED));
                     if app.running {
                         theme::pill(ui, theme::ACCENT, stage);
                     } else if app.report.is_some() {
@@ -490,7 +491,9 @@ impl App {
                 ui.label(tr(l, "Ähnlichkeit (Abstand)", "Similarity (distance)"));
                 ui.add(egui::Slider::new(&mut self.threshold, 0..=16));
             });
-            ui.checkbox(&mut self.by_class, tr(l, "Nach Motiv sortieren (Menschen, Tiere, Fahrzeuge, Essen)", "Sort by subject (people, animals, vehicles, food)"))
+            // A clearly visible on/off switch (the plain checkbox was hard to see on the dark theme).
+            let on = if self.by_class { tr(l, "EIN", "ON") } else { tr(l, "AUS", "OFF") };
+            ui.toggle_value(&mut self.by_class, format!("{}  {on}", tr(l, "Nach Motiv sortieren (Menschen, Tiere, Fahrzeuge, Essen):", "Sort by subject (people, animals, vehicles, food):")))
                 .on_hover_text(tr(l, "Erkennt Motive mit einem lokalen KI-Modell und plant die Bilder in motive/… ein. Dauert länger.", "Detects subjects with a local AI model and plans the images into subjects/…. Takes longer."));
         });
         ui.add_space(10.0);
@@ -747,5 +750,5 @@ pub fn run(folder: Option<PathBuf>, autostart: bool) -> eframe::Result<()> {
             .with_drag_and_drop(true),
         ..Default::default()
     };
-    eframe::run_native("TidyFrame", opts, Box::new(move |cc| { crate::theme::apply(&cc.egui_ctx); Ok(Box::new({ let mut a = App::new(folder.clone()); a.autostart = autostart; a })) }))
+    eframe::run_native(concat!("TidyFrame ", env!("CARGO_PKG_VERSION")), opts, Box::new(move |cc| { crate::theme::apply(&cc.egui_ctx); Ok(Box::new({ let mut a = App::new(folder.clone()); a.autostart = autostart; a })) }))
 }
