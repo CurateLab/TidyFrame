@@ -1,7 +1,7 @@
 //! Culling review: every judged photo as a tile on the left, the chosen one large on the right.
 //! Each photo is marked ✓ (keep → `selected`) or ✗ (sort out → `rejected/<reason>`); TidyFrame's
 //! measurement sets the first mark, the user decides. Keys: arrows / Page / Home / End move,
-//! J or Y = keep, N = sort out (both go on to the next photo), Space toggles; H / D brighten or
+//! J or Y = keep, N = sort out (both go on to the next photo), Space toggles and goes on; H / D brighten or
 //! darken the large view, L / R turn it by 90° (display only, the files stay as they are).
 //! Images are decoded on background threads, so moving through the photos stays fluid.
 use crate::config::{Bucket, Lang};
@@ -349,7 +349,9 @@ impl Review {
         if vis.is_empty() || ctx.wants_keyboard_input() {
             return;
         }
-        let pos = vis.iter().position(|&i| i == self.sel).unwrap_or(0) as isize;
+        // If the selected photo dropped out of the view (filter), go on from where it stood,
+        // not from the first photo.
+        let pos = vis.iter().position(|&i| i == self.sel).unwrap_or_else(|| vis.iter().position(|&i| i > self.sel).unwrap_or(vis.len() - 1)) as isize;
         let n = vis.len() as isize;
         let mut step: Option<isize> = None;
         let mut mark: Option<bool> = None;
@@ -431,7 +433,15 @@ impl Review {
                 }
             });
             if self.sel < self.keep.len() {
+                // Like J/N: mark, then go on to the next photo of the current view (taken before
+                // the toggle, because within a filter the toggled photo drops out of the view).
+                let vis = self.visible();
+                let next = vis.iter().position(|&i| i == self.sel).and_then(|p| vis.get(p + 1)).copied();
                 self.set(self.sel, !self.keep[self.sel]);
+                if let Some(nx) = next {
+                    self.sel = nx;
+                    self.follow = true;
+                }
             }
         }
         let mut action = Action::None;
@@ -463,7 +473,7 @@ impl Review {
             });
         });
         // Key help on its own line, so it never runs into the buttons.
-        ui.label(egui::RichText::new(tr("Pfeiltasten blättern · J/Y = behalten · N = aussortieren · Leertaste = umschalten · Strg+Mausrad = Zoom, ziehen = verschieben · H/D = heller/dunkler · L/R = drehen", "Arrow keys move · J/Y = keep · N = sort out · Space = toggle · Ctrl+wheel = zoom, drag = move · H/D = brighter/darker · L/R = turn")).small().color(theme::MUTED));
+        ui.label(egui::RichText::new(tr("Pfeiltasten blättern · J/Y = behalten · N = aussortieren · Leertaste = umschalten und weiter · Strg+Mausrad = Zoom, ziehen = verschieben · H/D = heller/dunkler · L/R = drehen", "Arrow keys move · J/Y = keep · N = sort out · Space = toggle and next · Ctrl+wheel = zoom, drag = move · H/D = brighter/darker · L/R = turn")).small().color(theme::MUTED));
         ui.add_space(6.0);
         if self.show_tune {
             self.tune(ui, l);
@@ -503,6 +513,14 @@ impl Review {
                         }
                     }
                     self.follow = false;
+                } else if ui.rect_contains_pointer(ui.max_rect()) {
+                    // Mouse wheel over the tiles scrolls them; taken here so it always works,
+                    // whatever widget is under the pointer.
+                    let wheel = ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta.y));
+                    if wheel != 0.0 {
+                        let max = (rows as f32 * row_h - self.view_h).max(0.0);
+                        area = area.vertical_scroll_offset((self.scroll_y - wheel).clamp(0.0, max));
+                    }
                 }
                 let out = area.show_rows(ui, row_h, rows, |ui, range| {
                     for r in range {
@@ -769,7 +787,9 @@ fn paint_turned(p: &egui::Painter, tex: egui::TextureId, rect: egui::Rect, q: u8
 /// Round arrow (three quarters of a circle with a head): clockwise for "turn right".
 fn turn_icon(p: &egui::Painter, c: egui::Pos2, r: f32, cw: bool) {
     let stroke = Stroke::new(2.0_f32, Color32::WHITE);
-    let s = if cw { 1.0 } else { -1.0 };
+    // Mirrored after user feedback: drawn the other way round, the open arc read as the
+    // opposite direction next to its button.
+    let s = if cw { -1.0 } else { 1.0 };
     // From the top (-90°) around three quarters.
     let (a0, a1) = (-std::f32::consts::FRAC_PI_2, -std::f32::consts::FRAC_PI_2 + s * 1.5 * std::f32::consts::PI);
     let pts: Vec<egui::Pos2> = (0..=24).map(|k| {

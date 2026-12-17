@@ -1,19 +1,29 @@
 //! Look: dark, cards with rounded corners, turquoise accent (like CompareCraft and LabPower).
 use eframe::egui::{self, Color32, CornerRadius, Margin, Stroke};
 
-pub const BG: Color32 = Color32::from_rgb(22, 24, 29);
-pub const PANEL: Color32 = Color32::from_rgb(28, 30, 36);
-pub const CARD: Color32 = Color32::from_rgb(33, 36, 43);
-pub const BORDER: Color32 = Color32::from_rgb(50, 54, 63);
+// Strong contrast: deep background, cards clearly set apart, bright text.
+pub const BG: Color32 = Color32::from_rgb(13, 14, 18);
+pub const PANEL: Color32 = Color32::from_rgb(20, 22, 27);
+pub const CARD: Color32 = Color32::from_rgb(28, 31, 38);
+pub const BORDER: Color32 = Color32::from_rgb(62, 68, 80);
 pub const ACCENT: Color32 = Color32::from_rgb(32, 201, 172);
-pub const MUTED: Color32 = Color32::from_rgb(140, 146, 158);
+pub const MUTED: Color32 = Color32::from_rgb(170, 176, 188);
+/// Normal text (the egui default is a dull grey 140).
+pub const TEXT: Color32 = Color32::from_rgb(232, 235, 240);
+/// Background of the log console.
+pub const CONSOLE: Color32 = Color32::from_rgb(9, 10, 13);
 pub const BLUE: Color32 = Color32::from_rgb(77, 150, 255);
 
 pub fn apply(ctx: &egui::Context) {
     let mut v = egui::Visuals::dark();
     v.panel_fill = BG;
     v.window_fill = PANEL;
-    v.extreme_bg_color = Color32::from_rgb(16, 18, 22);
+    v.extreme_bg_color = CONSOLE;
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT);
+    v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT);
+    v.widgets.hovered.fg_stroke = Stroke::new(1.5_f32, Color32::WHITE);
+    v.widgets.active.fg_stroke = Stroke::new(1.5_f32, Color32::WHITE);
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER);
     v.faint_bg_color = CARD;
     v.selection.bg_fill = ACCENT.gamma_multiply(0.55);
     v.selection.stroke = Stroke::new(1.0_f32, ACCENT);
@@ -24,10 +34,10 @@ pub fn apply(ctx: &egui::Context) {
     }
     v.widgets.noninteractive.bg_fill = CARD;
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER);
-    v.widgets.inactive.bg_fill = Color32::from_rgb(42, 45, 53);
-    v.widgets.inactive.weak_bg_fill = Color32::from_rgb(42, 45, 53);
-    v.widgets.hovered.bg_fill = Color32::from_rgb(52, 56, 66);
-    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(52, 56, 66);
+    v.widgets.inactive.bg_fill = Color32::from_rgb(44, 48, 58);
+    v.widgets.inactive.weak_bg_fill = Color32::from_rgb(44, 48, 58);
+    v.widgets.hovered.bg_fill = Color32::from_rgb(58, 63, 76);
+    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(58, 63, 76);
     v.widgets.active.bg_fill = ACCENT.gamma_multiply(0.6);
     ctx.set_visuals(v);
     let mut s = (*ctx.style()).clone();
@@ -53,12 +63,10 @@ pub fn card<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) -
         .inner
 }
 
-/// Primary button in the accent colour.
+/// Primary button in the accent colour; grey when disabled, so it never looks active.
 pub fn primary_button(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response {
-    ui.add_enabled(
-        enabled,
-        egui::Button::new(egui::RichText::new(text).strong().color(Color32::from_rgb(8, 30, 26))).fill(ACCENT).min_size(egui::vec2(120.0, 30.0)),
-    )
+    let (fill, fg) = if enabled { (ACCENT, Color32::from_rgb(8, 30, 26)) } else { (Color32::from_rgb(40, 44, 52), Color32::from_rgb(110, 116, 128)) };
+    ui.add_enabled(enabled, egui::Button::new(egui::RichText::new(text).strong().color(fg)).fill(fill).min_size(egui::vec2(120.0, 30.0)))
 }
 
 /// One size for every action button. `next` highlights the step the user should take now;
