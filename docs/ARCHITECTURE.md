@@ -63,7 +63,7 @@ Results of every stage are cached; a new run skips whatever is already known.
 
 ## Culling (v0.4)
 
-Only measurements, no model. The image (for RAW files the largest embedded preview) is scaled to 1536 px on the long side, converted to grey and cut into 64 px tiles; tiles whose gradient (RMS) is below 3 grey levels count as sky or noise and are left out.
+Only measurements, no model. The image (for RAW files the largest embedded preview) is scaled once to 1536 px on the long side (stage 3 computes the coarse and fine hash, the measurements and the review preview all from this one reduction: shrinking a 24-megapixel photo costs far more than decoding it; 154 NEFs: 14.2 s → 5.6 s), converted to grey and cut into 64 px tiles; tiles whose gradient (RMS) is below 3 grey levels count as sky or noise and are left out.
 
 - **Sharpness**: Laplacian RMS per tile; the photo's value is the mean of its best 1 % of tiles (at least 3). So the sharpest region decides; a subject in focus in front of a deliberately blurred background is kept.
 - **Edge steepness**: second / first derivative in the sharpest 5 % of tiles (≈ 1 / edge width, independent of contrast).

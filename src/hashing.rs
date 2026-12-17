@@ -117,9 +117,9 @@ pub fn hamming_fine(a: &[u64; 4], b: &[u64; 4]) -> u32 {
 }
 
 pub enum Decoded {
-    /// Coarse hash (None for HEIC and for RAW files without a usable preview) and, when asked
-    /// for, the culling measurements.
-    Ok(Option<u64>, Option<crate::quality::Quality>),
+    /// Coarse hash (None for HEIC and for RAW files without a usable preview), fine hash and,
+    /// when asked for, the culling measurements.
+    Ok(Option<u64>, Option<[u64; 4]>, Option<crate::quality::Quality>),
     Broken,
 }
 
@@ -185,24 +185,39 @@ pub fn save_thumb(img: &image::DynamicImage, path: &Path, to: &Path) {
     let _ = t.to_rgb8().save(to);
 }
 
+/// One shared reduction to the measuring size (1536 px long side). Hashes, measurements and
+/// the small preview are all computed from it: shrinking a 24-megapixel photo is far slower than
+/// decoding it, so it is done once instead of once per measurement.
+pub fn shrink(img: image::DynamicImage) -> image::DynamicImage {
+    let s = crate::quality::SIZE;
+    if img.width().max(img.height()) > s {
+        img.thumbnail(s, s)
+    } else {
+        img
+    }
+}
+
 /// Stage 3: read the image, decode it, compute the coarse hash (and the culling measurements;
 /// then the small preview for the review is cached at `thumb` too).
 pub fn decode_coarse(path: &Path, cull: Option<&Path>) -> Decoded {
     match load(path) {
         Ok(img) => {
+            let img = shrink(img);
             if let Some(t) = cull {
                 save_thumb(&img, path, t);
             }
-            Decoded::Ok(Some(dhash(&img)), cull.map(|_| crate::quality::measure(&img)))
+            // The fine hash costs almost nothing on the reduced image, so it is kept right away
+            // and the similarity stage need not open the photo a second time.
+            Decoded::Ok(Some(dhash(&img)), Some(fine_hash(&img)), cull.map(|_| crate::quality::measure(&img)))
         }
         Err(true) => Decoded::Broken,
-        Err(false) => Decoded::Ok(None, None),
+        Err(false) => Decoded::Ok(None, None, None),
     }
 }
 
 /// Stage 4: fine hash for unclear pairs.
 pub fn decode_fine(path: &Path) -> Option<[u64; 4]> {
-    load(path).ok().map(|i| fine_hash(&i))
+    load(path).ok().map(|i| fine_hash(&shrink(i)))
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -237,6 +252,21 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hashes_of_the_reduced_image_match_the_full_one() {
+        // A large photo-like gradient with structure: the shared 1536 px reduction must give
+        // (nearly) the same hashes as the full image, so old caches stay comparable.
+        let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(6000, 4000, |x, y| {
+            let v = ((x as f32 / 300.0).sin() * 60.0 + (y as f32 / 170.0).cos() * 50.0 + (x + y) as f32 / 60.0) as i32;
+            let v = v.clamp(0, 255) as u8;
+            image::Rgb([v, v / 2 + 40, 255 - v])
+        }));
+        let small = shrink(img.clone());
+        assert!(small.width() <= crate::quality::SIZE && small.height() <= crate::quality::SIZE);
+        assert!(hamming(dhash(&img), dhash(&small)) <= 2);
+        assert!(hamming_fine(&fine_hash(&img), &fine_hash(&small)) <= 8);
+    }
 
     #[test]
     fn hamming_counts_bits() {

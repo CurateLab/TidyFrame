@@ -281,8 +281,11 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
     };
     for (&i, r) in dec.iter().zip(res) {
         match r {
-            Decoded::Ok(h, q) => {
+            Decoded::Ok(h, f, q) => {
                 an[i].dhash = h;
+                if f.is_some() {
+                    an[i].fine = f;
+                }
                 if q.is_some() {
                     an[i].quality = q;
                 }
