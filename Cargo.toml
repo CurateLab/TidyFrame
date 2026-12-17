@@ -1,6 +1,6 @@
 [package]
 name = "tidyframe"
-version = "0.2.4"
+version = "0.2.5"
 edition = "2021"
 description = "Offline photo sorter: duplicates, similar images, broken files, subjects"
 license = "MIT"
@@ -13,7 +13,8 @@ eframe = "0.31"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "bmp", "tiff", "webp"] }
 nvml-wrapper = "0.10"
 # ONNX Runtime is loaded at runtime (models\onnxruntime.dll); if it is missing, only the subject stage is skipped.
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
+# API 24 = ONNX Runtime 1.24, the newest release with DirectML (newer runtimes work as well).
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-24"] }
 rayon = "1"
 rfd = "0.15"
 serde = { version = "1", features = ["derive"] }
@@ -22,11 +23,12 @@ sysinfo = "0.33"
 walkdir = "2"
 
 [features]
-# GPU inference via DirectML (all vendors on Windows); without it: CPU.
+default = ["gpu"]
+# GPU inference via DirectML (all vendors on Windows); falls back to the CPU when no GPU can be used.
 gpu = ["ort/directml"]
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_System_Performance"] }
+windows-sys = { version = "0.59", features = ["Win32_System_Performance", "Win32_System_LibraryLoader", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 tempfile = "3"

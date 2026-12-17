@@ -364,20 +364,32 @@ fn classify_stage(
             ));
             return Ok(true);
         };
-        // One session per worker (ONNX Runtime needs &mut); with a GPU one is enough.
-        let use_gpu = cfg!(feature = "gpu");
-        let n = if use_gpu { 1 } else { (budget.threads() / 4).clamp(1, 4) };
-        let intra = (budget.threads() / n).max(1);
-        let mut dets = Vec::with_capacity(n);
-        for _ in 0..n {
-            match Detector::new(&model, intra, use_gpu) {
+        // One session per worker (ONNX Runtime needs &mut). With the GPU two sessions keep it busy
+        // while the CPU workers only decode the images; on the CPU the cores are split up.
+        let cpu_n = (budget.threads() / 4).clamp(1, 4);
+        let first = match Detector::new(&model, 1, cfg!(feature = "gpu")) {
+            Ok(d) if d.gpu => Ok(d),
+            Ok(_) => Detector::new(&model, (budget.threads() / cpu_n).max(1), false),
+            Err(e) => Err(e),
+        };
+        let first = match first {
+            Ok(d) => d,
+            Err(e) => {
+                log::warn(crate::tr!("Motive: Modell lässt sich nicht laden, Stufe übersprungen ({})", "Subjects: cannot load the model, stage skipped ({})", e));
+                return Ok(true);
+            }
+        };
+        let on_gpu = first.gpu;
+        let n = if on_gpu { 2 } else { cpu_n };
+        let intra = if on_gpu { 1 } else { (budget.threads() / n).max(1) };
+        let mut dets = vec![first];
+        while dets.len() < n {
+            match Detector::new(&model, intra, on_gpu) {
                 Ok(d) => dets.push(d),
-                Err(e) => {
-                    log::warn(crate::tr!("Motive: Modell lässt sich nicht laden, Stufe übersprungen ({})", "Subjects: cannot load the model, stage skipped ({})", e));
-                    return Ok(true);
-                }
+                Err(_) => break,
             }
         }
+        let n = dets.len();
         log::info(crate::tr!(
             "Motive: {} Bilder werden geprüft ({} schon im Cache), Modell {} · {} Sitzung(en) × {} Kerne{}",
             "Subjects: checking {} images ({} already cached), model {} · {} session(s) × {} cores{}",
@@ -393,6 +405,8 @@ fn classify_stage(
         let Some(res) = par(pool, &todo, progress, budget, |&i| {
             let _m = budget.acquire_mem(files[i].size.max(1 << 20));
             *progress.current.lock().unwrap() = files[i].path.display().to_string();
+            // Decode on this CPU worker; only the network run needs a session.
+            let prep = classify::prepare(&files[i].path)?;
             let mut d = loop {
                 if let Some(d) = free.lock().unwrap().pop() {
                     break d;
@@ -400,7 +414,7 @@ fn classify_stage(
                 std::thread::sleep(std::time::Duration::from_millis(5));
             };
             let t = Instant::now();
-            let r = classify::classify_file(&mut d, &files[i].path);
+            let r = d.detect_prepared(&prep).ok().map(|x| classify::decide(&x));
             // GPU slider: pauses between images limit the share (applies live).
             if d.gpu {
                 let p = budget.gpu_percent().clamp(1, 100) as u32;

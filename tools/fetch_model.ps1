@@ -1,6 +1,7 @@
 # Fetches everything needed for subject detection into models\ and verifies the SHA-256:
 #   yolox_s.onnx      YOLOX-S detection model (Megvii, Apache-2.0)
-#   onnxruntime.dll   ONNX Runtime 1.32.0 CPU (Microsoft, MIT) + license texts
+#   onnxruntime.dll   ONNX Runtime 1.24.4 with DirectML (Microsoft, MIT) + license texts
+#   DirectML.dll      DirectML 1.15.4 for the GPU (Microsoft, redistributable) + license texts
 # None of this is in Git; the installer bundles it. Usage: powershell -File tools\fetch_model.ps1
 $ErrorActionPreference = 'Stop'
 $dir = Join-Path $PSScriptRoot '..\models'
@@ -25,19 +26,30 @@ function Get-Checked($url, $file, $sha) {
 Get-Checked 'https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_s.onnx' `
     (Join-Path $dir 'yolox_s.onnx') 'C5C2D13E59AE883E6AF3B45DAEA64AF4833A4951C92D116EC270D9DDBE998063'
 
-$dll = Join-Path $dir 'onnxruntime.dll'
-$dllSha = '348C3D29D6995EEE37E3451825EADDB7EA7400BE3AFDA6CA2286B12BC775F042'
-if (-not ((Test-Path $dll) -and ((Get-FileHash $dll -Algorithm SHA256).Hash -eq $dllSha))) {
-    $zip = Join-Path $dir 'onnxruntime.zip'
-    Get-Checked 'https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-1.32.0.zip' `
-        $zip 'AAA1D04FCF86BD31E84B90BC0CBDE80E632BD0720DCC5D8BA05C4FE45C09D127'
-    $tmp = Join-Path $dir 'ort-tmp'
+# ONNX Runtime with DirectML (GPU, falls back to CPU) and DirectML itself, both from nuget.org.
+# 1.24.4 is the newest ONNX Runtime release that ships DirectML.
+function Get-FromNupkg($id, $ver, $sha, $files) {
+    $want = $files.GetEnumerator() | Where-Object { -not ((Test-Path $_.Value[0]) -and ((Get-FileHash $_.Value[0] -Algorithm SHA256).Hash -eq $_.Value[1])) }
+    if (-not $want) { Write-Host "Present: $id"; return }
+    $zip = Join-Path $dir "$id.zip"
+    Get-Checked "https://api.nuget.org/v3-flatcontainer/$id/$ver/$id.$ver.nupkg" $zip $sha
+    $tmp = Join-Path $dir "$id-tmp"
     Expand-Archive -Force $zip $tmp
-    $src = Join-Path $tmp 'onnxruntime-win-x64-1.32.0'
-    Copy-Item -Force (Join-Path $src 'lib\onnxruntime.dll') $dll
-    Copy-Item -Force (Join-Path $src 'LICENSE') (Join-Path $dir 'onnxruntime-LICENSE.txt')
-    Copy-Item -Force (Join-Path $src 'ThirdPartyNotices.txt') (Join-Path $dir 'onnxruntime-ThirdPartyNotices.txt')
+    foreach ($f in $files.GetEnumerator()) {
+        Copy-Item -Force (Join-Path $tmp $f.Key) $f.Value[0]
+        if ($f.Value[1] -and (Get-FileHash $f.Value[0] -Algorithm SHA256).Hash -ne $f.Value[1]) { throw "SHA-256 mismatch for $($f.Value[0])" }
+    }
     Remove-Item -Recurse -Force $tmp, $zip
-    if ((Get-FileHash $dll -Algorithm SHA256).Hash -ne $dllSha) { throw "SHA-256 mismatch for onnxruntime.dll" }
+}
+
+Get-FromNupkg 'microsoft.ml.onnxruntime.directml' '1.24.4' '57E9F11B73437BEF7A309496135D4C1F96B1A8E9DDBA60013FA27BFC1D788681' @{
+    'runtimes\win-x64\native\onnxruntime.dll' = @((Join-Path $dir 'onnxruntime.dll'), 'E7EEDEC6A6F26DC39DC948276A75EF6D2BEE3FFF944D874CEED0BBD3B97BFF40')
+    'LICENSE' = @((Join-Path $dir 'onnxruntime-LICENSE.txt'), $null)
+    'ThirdPartyNotices.txt' = @((Join-Path $dir 'onnxruntime-ThirdPartyNotices.txt'), $null)
+}
+Get-FromNupkg 'microsoft.ai.directml' '1.15.4' '4E7CB7DDCE8CF837A7A75DC029209B520CA0101470FCDF275C1F49736A3615B9' @{
+    'bin\x64-win\DirectML.dll' = @((Join-Path $dir 'DirectML.dll'), '9C9E6D822561C6C41B90E6994B3E8857CF1D66DBFB1E0C4C799C7C89B4E92DA1')
+    'LICENSE.txt' = @((Join-Path $dir 'DirectML-LICENSE.txt'), $null)
+    'ThirdPartyNotices.txt' = @((Join-Path $dir 'DirectML-ThirdPartyNotices.txt'), $null)
 }
 Write-Host "Done: $dir"

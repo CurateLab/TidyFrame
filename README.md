@@ -24,7 +24,7 @@ Offline photo sorter written in Rust. Finds duplicates by **content** (never by 
 - Log viewer: every decision with its reason, filterable, can be copied and saved; additionally `.tidyframe/log.txt` in the folder
 - English and German (UI and folder names). English is the default; use `--lang de` (or the language switch in the GUI) for German messages and the German folder names `_duplikate_2_delete`, `aehnlich_zum_pruefen`, `fehler`, `motive/personen`, `motive/tiere`, `motive/fahrzeuge`, `motive/essen`
 
-Planned for v0.3: topics via CLIP, HEIC, GPU via ONNX Runtime (DirectML) in the installer. See the [roadmap](docs/ROADMAP.md).
+Since 0.2.5 subject detection runs on the GPU (DirectML, any vendor; CPU fallback). Planned for v0.3: topics via CLIP, HEIC. See the [roadmap](docs/ROADMAP.md).
 
 ## Usage
 

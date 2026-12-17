@@ -170,6 +170,13 @@ fn env() -> Result<&'static ort::environment::Environment> {
     static ENV: std::sync::OnceLock<std::result::Result<ort::environment::Environment, String>> = std::sync::OnceLock::new();
     ENV.get_or_init(|| {
         let dll = find_runtime().ok_or_else(|| format!("{RUNTIME_FILE} fehlt / missing"))?;
+        // DirectML.dll lies next to onnxruntime.dll (models\); let Windows find it there.
+        #[cfg(windows)]
+        if let Some(dir) = dll.parent() {
+            use std::os::windows::ffi::OsStrExt;
+            let w: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+            unsafe { windows_sys::Win32::System::LibraryLoader::SetDllDirectoryW(w.as_ptr()) };
+        }
         ort::init_from(&dll)
             .map_err(|e| format!("{}: {e}", dll.display()))?
             .with_name("tidyframe")
@@ -190,18 +197,36 @@ impl Detector {
             .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level3)
             .map_err(e)?;
         #[cfg(feature = "gpu")]
-        let (mut b, gpu) = if use_gpu {
-            (b.with_execution_providers([ort::ep::DirectML::default().build()]).map_err(e)?, true)
-        } else {
-            (b, false)
-        };
-        #[cfg(not(feature = "gpu"))]
-        let (mut b, gpu) = {
-            let _ = use_gpu;
-            (b, false)
-        };
+        if use_gpu {
+            // DirectML needs sequential execution and no memory pattern.
+            let gpu = (|| -> Result<ort::session::Session> {
+                let mut g = b
+                    .clone()
+                    .with_parallel_execution(false)
+                    .map_err(e)?
+                    .with_memory_pattern(false)
+                    .map_err(e)?
+                    .with_execution_providers([ort::ep::DirectML::default().build().error_on_failure()])
+                    .map_err(e)?;
+                g.commit_from_file(model).map_err(|x| anyhow!("{x}"))
+            })();
+            match gpu {
+                Ok(session) => return Ok(Detector { session, gpu: true }),
+                Err(err) => crate::log::warn(crate::tr!("GPU (DirectML) nicht nutzbar, rechne auf der CPU: {}", "GPU (DirectML) not usable, using the CPU: {}", err)),
+            }
+        }
+        let _ = use_gpu;
+        let mut b = b;
         let session = b.commit_from_file(model).map_err(|x| anyhow!("{x}"))?;
-        Ok(Detector { session, gpu })
+        Ok(Detector { session, gpu: false })
+    }
+
+    /// Runs the model on an input made by [`prepare`].
+    pub fn detect_prepared(&mut self, p: &Prepared) -> Result<Vec<Det>> {
+        let t = ort::value::Tensor::from_array(([1usize, 3, SIZE as usize, SIZE as usize], p.input.clone().into_boxed_slice()))?;
+        let out = self.session.run(ort::inputs![t])?;
+        let (_, raw) = out[0].try_extract_tensor::<f32>()?;
+        Ok(postprocess(raw, p.ratio, p.w, p.h))
     }
 
     pub fn detect(&mut self, img: &image::DynamicImage) -> Result<Vec<Det>> {
@@ -211,6 +236,23 @@ impl Detector {
         let (_, raw) = out[0].try_extract_tensor::<f32>()?;
         Ok(postprocess(raw, ratio, img.width(), img.height()))
     }
+}
+
+/// A decoded, letterboxed image ready for the model. Made on the CPU workers, so the
+/// session (GPU) only runs the network.
+pub struct Prepared {
+    input: Vec<f32>,
+    ratio: f32,
+    w: u32,
+    h: u32,
+}
+
+/// Decodes and letterboxes one file; `None` if it cannot be read.
+pub fn prepare(path: &Path) -> Option<Prepared> {
+    let bytes = std::fs::read(path).ok()?;
+    let img = image::load_from_memory(&bytes).ok()?;
+    let (input, ratio) = preprocess(&img);
+    Some(Prepared { input, ratio, w: img.width(), h: img.height() })
 }
 
 /// Loads the image (downscaled is enough) and determines the subject.

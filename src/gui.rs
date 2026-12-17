@@ -190,39 +190,95 @@ fn tr(l: Lang, de: &'static str, en: &'static str) -> &'static str {
 
 const HIST_LEN: usize = 300;
 
-/// Stage strip: done (check mark), current (pulsing), pending.
-fn stepper(ui: &mut egui::Ui, step: Step, l: Lang) {
-    let ord = |s: Step| s as usize;
-    let chips = [
-        (Step::Quick, tr(l, "Schnell", "Quick")),
-        (Step::Exact, tr(l, "Inhalt", "Content")),
-        (Step::Decode, tr(l, "Bild", "Image")),
-        (Step::Refine, tr(l, "Fein", "Fine")),
-        (Step::Plan, tr(l, "Plan", "Plan")),
-        (Step::Classify, tr(l, "Motive", "Subjects")),
-        (Step::Move, tr(l, "Verschieben", "Move")),
+/// Opens a folder like a double click (ShellExecute "open"). Spawning `explorer.exe` from the
+/// GUI process failed silently on some systems, so this uses the shell and reports errors.
+fn open_in_explorer(p: &std::path::Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        let w = |s: &std::ffi::OsStr| s.encode_wide().chain([0]).collect::<Vec<u16>>();
+        let path = w(p.as_os_str());
+        let verb = w(std::ffi::OsStr::new("open"));
+        let r = unsafe {
+            windows_sys::Win32::UI::Shell::ShellExecuteW(
+                std::ptr::null_mut(),
+                verb.as_ptr(),
+                path.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+            )
+        } as isize;
+        // ShellExecute returns a value > 32 on success.
+        if r > 32 { Ok(()) } else { Err(format!("ShellExecute {r}")) }
+    }
+    #[cfg(not(windows))]
+    {
+        std::process::Command::new("xdg-open").arg(p).spawn().map(|_| ()).map_err(|e| e.to_string())
+    }
+}
+
+/// Progress as one beam across all stages: finished stages are filled, the current one fills
+/// by its own share, a pulsing head marks the position. Stages that do not run are left out.
+fn timeline(ui: &mut egui::Ui, step: Step, frac: f32, by_class: bool, moving: bool, l: Lang) {
+    let mut stages: Vec<(&[Step], &str)> = vec![
+        (&[Step::Scan], tr(l, "Suchen", "Scan")),
+        (&[Step::Quick], tr(l, "Schnell", "Quick")),
+        (&[Step::Exact], tr(l, "Inhalt", "Content")),
+        (&[Step::Decode], tr(l, "Bild", "Image")),
+        // The fine check runs inside the plan, so both share one point.
+        (&[Step::Refine, Step::Plan], tr(l, "Fein + Plan", "Fine + plan")),
     ];
-    let t = ui.input(|i| i.time) as f32;
-    ui.horizontal_wrapped(|ui| {
-        for (i, (s, name)) in chips.iter().enumerate() {
-            // The fine check runs inside the plan; both count as "current" until it moves on.
-            let done = step == Step::Done || ord(step) > ord(*s) && !(step == Step::Refine && *s == Step::Plan);
-            let active = step == *s || (step == Step::Refine && *s == Step::Refine);
-            let (fill, text) = if done {
-                (Color32::from_rgb(28, 80, 62), Color32::from_rgb(120, 230, 180))
-            } else if active {
-                let k = 0.55 + 0.45 * (t * 4.0).sin().abs();
-                (theme::ACCENT.gamma_multiply(k * 0.5), Color32::WHITE)
-            } else {
-                (Color32::from_rgb(38, 41, 48), theme::MUTED)
-            };
-            let mark = if done { "✓".to_string() } else { (i + 1).to_string() };
-            let label = format!("{mark} {name}");
-            egui::Frame::new().fill(fill).corner_radius(egui::CornerRadius::same(10)).inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| {
-                ui.label(egui::RichText::new(label).color(text).small().strong());
-            });
+    if by_class {
+        stages.push((&[Step::Classify], tr(l, "Motive", "Subjects")));
+    }
+    if moving {
+        stages.push((&[Step::Move], tr(l, "Verschieben", "Move")));
+    }
+    let n = stages.len() as f32;
+    let cur = if step == Step::Done {
+        n
+    } else {
+        match stages.iter().position(|(s, _)| s.contains(&step)) {
+            Some(i) => i as f32 + frac.clamp(0.0, 1.0),
+            None => stages.iter().position(|(s, _)| s[0] > step).unwrap_or(stages.len()) as f32,
         }
-    });
+    };
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 58.0), egui::Sense::hover());
+    let painter = ui.painter_at(rect.expand(4.0));
+    let x0 = rect.left() + 14.0;
+    let x1 = rect.right() - 14.0;
+    let y = rect.top() + 16.0;
+    let x_at = |v: f32| x0 + (x1 - x0) * v / n;
+    let t = ui.input(|i| i.time) as f32;
+    // Track and filled part.
+    painter.line_segment([egui::pos2(x0, y), egui::pos2(x1, y)], Stroke::new(6.0_f32, Color32::from_rgb(45, 49, 58)));
+    let head = x_at(cur);
+    painter.line_segment([egui::pos2(x0, y), egui::pos2(head, y)], Stroke::new(6.0_f32, theme::ACCENT));
+    // Stage points with names below.
+    for (i, (_, name)) in stages.iter().enumerate() {
+        let x = x_at(i as f32 + 0.5);
+        let done = cur >= i as f32 + 1.0;
+        let active = !done && cur >= i as f32;
+        let (fill, text) = if done {
+            (theme::ACCENT, Color32::from_rgb(120, 230, 180))
+        } else if active {
+            (Color32::WHITE, Color32::WHITE)
+        } else {
+            (Color32::from_rgb(70, 75, 86), theme::MUTED)
+        };
+        painter.circle_filled(egui::pos2(x, y), 7.0, fill);
+        if done {
+            painter.text(egui::pos2(x, y), egui::Align2::CENTER_CENTER, "✓", egui::FontId::proportional(10.0), Color32::from_rgb(8, 30, 26));
+        }
+        painter.text(egui::pos2(x, y + 14.0), egui::Align2::CENTER_TOP, *name, egui::FontId::proportional(12.0), text);
+    }
+    // Pulsing head.
+    if step != Step::Done {
+        let k = 0.5 + 0.5 * (t * 4.0).sin().abs();
+        painter.circle_filled(egui::pos2(head, y), 9.0 + 5.0 * k, theme::ACCENT.gamma_multiply(0.25 * k));
+        painter.circle_filled(egui::pos2(head, y), 5.0, Color32::WHITE);
+    }
     ui.ctx().request_repaint_after(Duration::from_millis(60));
 }
 
@@ -699,13 +755,11 @@ impl App {
         let mut open_bucket: Option<Option<Bucket>> = None;
         if self.running {
             theme::card(ui, tr(l, "Fortschritt", "Progress"), |ui| {
-                stepper(ui, self.progress.step(), l);
-                ui.add_space(6.0);
                 let p = &self.progress;
                 let done = p.done.load(std::sync::atomic::Ordering::SeqCst);
                 let total = p.total.load(std::sync::atomic::Ordering::SeqCst);
                 ui.label(egui::RichText::new(format!("{:.0} %", p.percent())).monospace().size(28.0).strong());
-                ui.add(egui::ProgressBar::new(p.percent() / 100.0).fill(theme::ACCENT).desired_width(ui.available_width()));
+                timeline(ui, p.step(), p.percent() / 100.0, self.by_class, !self.dry_run, l);
                 let eta = p.eta_secs().map(|s| format!("{}:{:02}", s / 60, s % 60)).unwrap_or_else(|| "–".into());
                 ui.label(format!("{done}/{total} · {:.1} {} · {} {}", p.rate(), tr(l, "Bilder/s", "images/s"), tr(l, "Restzeit", "ETA"), eta));
                 ui.label(egui::RichText::new(p.current.lock().unwrap().clone()).small().color(theme::MUTED));
@@ -800,7 +854,11 @@ impl App {
             match target {
                 Some(p) => {
                     log::info(crate::tr!("Öffne Ordner im Explorer: {}", "Opening folder in Explorer: {}", p.display()));
-                    let _ = std::process::Command::new("explorer").arg(&p).spawn();
+                    if let Err(e) = open_in_explorer(&p) {
+                        log::error(crate::tr!("Ordner lässt sich nicht öffnen: {} ({})", "Cannot open the folder: {} ({})", p.display(), e));
+                        self.message_ok = false;
+                        self.message = format!("{}: {}", tr(l, "Ordner lässt sich nicht öffnen", "Cannot open the folder"), p.display());
+                    }
                 }
                 None => {
                     self.message_ok = false;
