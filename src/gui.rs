@@ -30,6 +30,8 @@ pub struct App {
     running: bool,
     report: Option<Report>,
     message: String,
+    /// The message reports a success (green) rather than an error or hint (red).
+    message_ok: bool,
     monitor: Monitor,
     stats: Stats,
     last_sample: Instant,
@@ -61,6 +63,7 @@ impl App {
             running: false,
             report: None,
             message: String::new(),
+            message_ok: false,
             monitor: Monitor::new(),
             stats: Stats::default(),
             last_sample: Instant::now() - Duration::from_secs(5),
@@ -82,6 +85,7 @@ impl App {
         self.running = true;
         self.report = None;
         self.message.clear();
+        self.message_ok = false;
         std::thread::spawn(move || {
             let r = pipeline::run(&cfg, &budget, &progress).map_err(|e| e.to_string());
             *result.lock().unwrap() = Some(r);
@@ -351,7 +355,10 @@ impl eframe::App for App {
                     self.report = Some(rep);
                     self.report_at = Some(Instant::now());
                 }
-                Err(e) => self.message = e,
+                Err(e) => {
+                    self.message = e;
+                    self.message_ok = false;
+                }
             }
         }
 
@@ -479,7 +486,9 @@ impl App {
                     }
                 }
                 if ui.add_enabled(!self.running && self.folder.is_some(), egui::Button::new(tr(l, "Letzten Lauf rückgängig", "Undo last run"))).clicked() {
-                    self.message = match execute::undo_last(self.folder.as_ref().unwrap()) {
+                    let res = execute::undo_last(self.folder.as_ref().unwrap());
+                    self.message_ok = res.is_ok();
+                    self.message = match res {
                         Ok(n) => format!("{} {}", n, tr(l, "Dateien zurückgeholt", "files restored")),
                         Err(e) => e.to_string(),
                     };
@@ -504,6 +513,7 @@ impl App {
                         if ui.button("OK").clicked() {
                             let removed = crate::flatten::remove_empty_dirs(self.folder.as_ref().unwrap());
                             self.message = format!("{removed} {}", tr(l, "leere Ordner entfernt", "empty folders removed"));
+                            self.message_ok = true;
                             self.flat_plan = None;
                         }
                         return;
@@ -511,7 +521,9 @@ impl App {
                     ui.label(egui::RichText::new(format!("{n} {}", tr(l, "Dateien würden in den Ordner geholt (Liste im Protokoll).", "files would be moved up (list in the log)."))).strong());
                     if theme::primary_button(ui, true, tr(l, "Jetzt zurückholen", "Move them now")).clicked() {
                         let plan = self.flat_plan.take().unwrap();
-                        self.message = match crate::flatten::run(self.folder.as_ref().unwrap(), &plan) {
+                        let res = crate::flatten::run(self.folder.as_ref().unwrap(), &plan);
+                        self.message_ok = matches!(&res, Ok(o) if o.skipped == 0);
+                        self.message = match res {
                             Ok(o) => format!(
                                 "{} {}, {} {}, {} {}",
                                 o.moved, tr(l, "zurückgeholt", "moved up"),
@@ -692,7 +704,8 @@ impl App {
         }
         if !self.message.is_empty() {
             theme::card(ui, tr(l, "Meldung", "Message"), |ui| {
-                ui.colored_label(Color32::LIGHT_RED, &self.message);
+                let color = if self.message_ok { theme::ACCENT } else { Color32::LIGHT_RED };
+                ui.colored_label(color, &self.message);
             });
             ui.add_space(10.0);
         }
@@ -780,6 +793,7 @@ impl App {
                     let _ = std::process::Command::new("explorer").arg(&p).spawn();
                 }
                 None => {
+                    self.message_ok = false;
                     self.message = tr(l, "Dieser Ordner existiert noch nicht: Die Analyse verschiebt nichts. Klicke auf „Sortieren“, dann entsteht er.", "This folder does not exist yet: the analysis moves nothing. Click “Sort” and it will be created.").to_string();
                 }
             }
