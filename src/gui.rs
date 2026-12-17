@@ -168,33 +168,7 @@ fn tr(l: Lang, de: &'static str, en: &'static str) -> &'static str {
     if l == Lang::De { de } else { en }
 }
 
-/// Verlaufslinie der letzten Sekunden unter einem Messer.
-fn sparkline(ui: &mut egui::Ui, hist: &std::collections::VecDeque<f32>, width: f32) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 30.0), egui::Sense::hover());
-    let p = ui.painter_at(rect);
-    p.rect_filled(rect, 6.0, Color32::from_rgb(24, 26, 31));
-    if hist.len() < 2 {
-        return;
-    }
-    let last = *hist.back().unwrap();
-    let col = load_color(last);
-    let n = hist.len();
-    let pts: Vec<Pos2> = hist
-        .iter()
-        .enumerate()
-        .map(|(i, v)| {
-            Pos2::new(
-                rect.right() - rect.width() * (n - 1 - i) as f32 / 89.0,
-                rect.bottom() - 3.0 - (rect.height() - 6.0) * (v / 100.0).clamp(0.0, 1.0),
-            )
-        })
-        .collect();
-    let mut fill = pts.clone();
-    fill.push(Pos2::new(pts.last().unwrap().x, rect.bottom()));
-    fill.push(Pos2::new(pts[0].x, rect.bottom()));
-    p.add(Shape::convex_polygon(fill, col.gamma_multiply(0.12), Stroke::NONE));
-    p.add(Shape::line(pts, Stroke::new(1.6_f32, col)));
-}
+const HIST_LEN: usize = 300;
 
 /// Stufen-Band: erledigt (Haken), aktuell (pulsiert), offen.
 fn stepper(ui: &mut egui::Ui, step: Step, l: Lang) {
@@ -246,6 +220,70 @@ fn stat_tile(ui: &mut egui::Ui, width: f32, value: f32, color: Color32, title: &
         });
 }
 
+const SERIES_COLORS: [Color32; 4] = [Color32::from_rgb(32, 201, 172), Color32::from_rgb(240, 170, 60), Color32::from_rgb(90, 160, 255), Color32::from_rgb(180, 120, 230)];
+
+/// Großes Verlaufsdiagramm (Kennlinien) mit Raster, Achse und Legende.
+fn big_chart(ui: &mut egui::Ui, hist: &[std::collections::VecDeque<f32>; 4], names: [&str; 4], l: Lang, height: f32) {
+    // Legende mit aktuellen Werten
+    ui.horizontal_wrapped(|ui| {
+        for i in 0..4 {
+            let v = hist[i].back().copied().unwrap_or(0.0);
+            let (dot, _) = ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
+            ui.painter().circle_filled(dot.center(), 4.0, SERIES_COLORS[i]);
+            ui.label(egui::RichText::new(format!("{} {:.0} %", names[i], v)).small());
+            ui.add_space(8.0);
+        }
+    });
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), egui::Sense::hover());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 8.0, Color32::from_rgb(24, 26, 31));
+    let plot = egui::Rect::from_min_max(Pos2::new(rect.left() + 38.0, rect.top() + 8.0), Pos2::new(rect.right() - 10.0, rect.bottom() - 20.0));
+    let y_of = |v: f32| plot.bottom() - plot.height() * (v / 100.0).clamp(0.0, 1.0);
+    for pct in [0, 25, 50, 75, 100] {
+        let y = y_of(pct as f32);
+        p.line_segment([Pos2::new(plot.left(), y), Pos2::new(plot.right(), y)], Stroke::new(1.0_f32, Color32::from_rgb(44, 48, 56)));
+        p.text(Pos2::new(plot.left() - 6.0, y), egui::Align2::RIGHT_CENTER, format!("{pct} %"), egui::FontId::proportional(10.0), theme::MUTED);
+    }
+    let secs = HIST_LEN as f32;
+    for k in 0..=5 {
+        let x = plot.left() + plot.width() * k as f32 / 5.0;
+        let label = if k == 5 { tr(l, "jetzt", "now").to_string() } else { format!("-{}:{:02}", ((5 - k) as f32 * secs / 5.0) as u32 / 60, ((5 - k) as f32 * secs / 5.0) as u32 % 60) };
+        p.text(Pos2::new(x, plot.bottom() + 4.0), egui::Align2::CENTER_TOP, label, egui::FontId::proportional(10.0), theme::MUTED);
+    }
+    let x_of = |i: usize, n: usize| plot.right() - plot.width() * (n - 1 - i) as f32 / (HIST_LEN - 1) as f32;
+    for (si, h) in hist.iter().enumerate() {
+        let n = h.len();
+        if n < 2 {
+            continue;
+        }
+        let pts: Vec<Pos2> = h.iter().enumerate().map(|(i, v)| Pos2::new(x_of(i, n), y_of(*v))).collect();
+        if si == 0 {
+            let mut fill = pts.clone();
+            fill.push(Pos2::new(pts.last().unwrap().x, plot.bottom()));
+            fill.push(Pos2::new(pts[0].x, plot.bottom()));
+            p.add(Shape::convex_polygon(fill, SERIES_COLORS[0].gamma_multiply(0.10), Stroke::NONE));
+        }
+        p.add(Shape::line(pts, Stroke::new(1.8_f32, SERIES_COLORS[si])));
+    }
+    // Fadenkreuz mit Werten beim Darüberfahren
+    if let Some(pos) = resp.hover_pos() {
+        if plot.contains(pos) {
+            p.line_segment([Pos2::new(pos.x, plot.top()), Pos2::new(pos.x, plot.bottom())], Stroke::new(1.0_f32, Color32::from_gray(120)));
+            let back = ((plot.right() - pos.x) / plot.width() * (HIST_LEN - 1) as f32).round() as usize;
+            let mut txt = String::new();
+            for i in 0..4 {
+                let n = hist[i].len();
+                if back < n {
+                    txt.push_str(&format!("{} {:.0} %  ", names[i], hist[i][n - 1 - back]));
+                }
+            }
+            if !txt.is_empty() {
+                p.text(Pos2::new(plot.left() + 6.0, plot.top() + 2.0), egui::Align2::LEFT_TOP, format!("-{back} s   {txt}"), egui::FontId::monospace(11.0), Color32::from_gray(210));
+            }
+        }
+    }
+}
+
 fn load_color(pct: f32) -> Color32 {
     let f = (pct / 100.0).clamp(0.0, 1.0);
     let (g, y, r) = ((60.0, 190.0, 90.0), (235.0, 195.0, 40.0), (225.0, 60.0, 50.0));
@@ -262,7 +300,7 @@ impl eframe::App for App {
             self.stats = self.monitor.sample();
             let s = self.stats;
             for (h, v) in self.hist.iter_mut().zip([Some(s.cpu_total), Some(s.ram_total), s.gpu, s.disk]) {
-                if h.len() >= 90 {
+                if h.len() >= HIST_LEN {
                     h.pop_front();
                 }
                 h.push_back(v.unwrap_or(0.0));
@@ -393,7 +431,7 @@ impl App {
 
     fn controls(&mut self, ui: &mut egui::Ui) {
         let l = self.lang;
-        theme::card(ui, tr(l, "Ordner", "Folder"), |ui| {
+        theme::card(ui, tr(l, "Ordner und Optionen", "Folder and options"), |ui| {
             ui.horizontal_wrapped(|ui| {
                 if ui.add_enabled(!self.running, egui::Button::new(tr(l, "Ordner wählen …", "Choose folder …"))).clicked() {
                     if let Some(p) = rfd::FileDialog::new().pick_folder() {
@@ -411,9 +449,7 @@ impl App {
                 Some(p) => ui.label(egui::RichText::new(p.display().to_string()).monospace()),
                 None => ui.label(egui::RichText::new(tr(l, "… oder Ordner hierher ziehen", "… or drop a folder here")).color(theme::MUTED)),
             };
-        });
-        ui.add_space(10.0);
-        theme::card(ui, tr(l, "Optionen", "Options"), |ui| {
+            ui.add_space(4.0);
             let dry_label = tr(l, "Trockenlauf (nur anzeigen, nichts verschieben)", "Dry run (preview only, move nothing)");
             ui.checkbox(&mut self.dry_run, dry_label);
             ui.horizontal_wrapped(|ui| {
@@ -434,10 +470,9 @@ impl App {
                 ui.vertical(|ui| {
                     for chunk in items.chunks(per_row) {
                         ui.horizontal_top(|ui| {
-                            for (i, (label, total, own)) in chunk {
+                            for (_i, (label, total, own)) in chunk {
                                 ui.vertical(|ui| {
                                     Self::gauge(ui, label, *total, *own, na);
-                                    sparkline(ui, &self.hist[*i], 108.0);
                                 });
                             }
                         });
@@ -468,6 +503,10 @@ impl App {
                 }
             });
             ui.label(egui::RichText::new(tr(l, "GPU-Anteil wirkt bei der KI-Analyse (v0.2)", "GPU share applies to AI analysis (v0.2)")).small().color(theme::MUTED));
+            ui.add_space(8.0);
+            ui.label(egui::RichText::new(tr(l, "Verlauf der letzten 5 Minuten", "History of the last 5 minutes").to_uppercase()).small().color(theme::MUTED).strong());
+            let h = (ui.available_height() - 58.0).max(110.0);
+            big_chart(ui, &self.hist, ["CPU", "RAM", "GPU", tr(l, "Datenträger", "Disk")], l, h);
         });
     }
 
