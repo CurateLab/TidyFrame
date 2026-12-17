@@ -638,7 +638,9 @@ fn big_chart(ui: &mut egui::Ui, hist: &[std::collections::VecDeque<f32>; 4], sho
     // Measured against the visible area (the clip rect of the column's scroll area), so the
     // time axis ends above the log panel however the cards above are laid out.
     let visible = ui.clip_rect().bottom().min(ui.max_rect().bottom()) - ui.cursor().top();
-    let height = (visible - reserve).max(180.0);
+    // A low floor: a high one (it was 180) overflows the visible area in a smaller window and
+    // cuts the time axis off. Only below this does the column have to be scrolled.
+    let height = (visible - reserve).max(90.0);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), egui::Sense::hover());
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 8.0, Color32::from_rgb(24, 26, 31));
