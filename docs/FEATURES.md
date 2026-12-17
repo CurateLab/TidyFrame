@@ -18,10 +18,10 @@ Status: ✅ available (v0.2) · 🔜 planned v0.3 · 💡 idea
 | Move all to root (flatten subfolders, remove empty ones) | ✅ | 0.2.2 |
 | Hash cache, resumable | ✅ | `.tidyframe/` in the target folder |
 | English/German (UI and folder names) | ✅ | |
-| Subjects: people, animals, vehicles, food (YOLOX-S via ONNX Runtime) | ✅ | `--by-class` / GUI switch; the model ships with the installer, not in the repo |
+| Automatic content groups (CLIP via ONNX Runtime), chosen and renamed in a dialog after the analysis | ✅ | 0.3.0; `--by-class` / GUI switch; the model ships with the installer, not in the repo |
 | Topics via CLIP | 🔜 | local, offline |
 | HEIC decoding without the Windows extension | 🔜 | until then only hash duplicates |
-| GPU inference (DirectML, any vendor; CPU fallback) | ✅ | 0.2.5; subject detection about 5× faster on a GTX 1060 |
+| GPU inference (DirectML, any vendor; CPU fallback) | ✅ | 0.2.5; the AI stage about 5× faster on a GTX 1060 |
 | Watch mode | 💡 | |
 | Installer (Inno Setup) | ✅ | |
 
@@ -32,5 +32,5 @@ Status: ✅ available (v0.2) · 🔜 planned v0.3 · 💡 idea
 | Exact duplicates, safe to delete | `_duplicates_2_delete` | `_duplikate_2_delete` |
 | Similar, review yourself | `similar_to_review` | `aehnlich_zum_pruefen` |
 | Broken | `errors` | `fehler` |
-| Subjects (optional) | `subjects/people`, `subjects/animals`, `subjects/vehicles`, `subjects/food` | `motive/personen`, `motive/tiere`, `motive/fahrzeuge`, `motive/essen` |
+| Content groups (optional) | `subjects/<group>`, e.g. `subjects/documents`, `subjects/food` | `motive/<gruppe>`, e.g. `motive/dokumente`, `motive/essen` |
 | Topics | `topics/<name>` | `themen/<Name>` |

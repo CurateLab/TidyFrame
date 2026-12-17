@@ -1,7 +1,7 @@
 use clap::Parser;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tidyframe::config::{Config, Lang, ALL_BUCKETS};
+use tidyframe::config::{Bucket, Config, Lang, ALL_BUCKETS};
 use tidyframe::pipeline::{self, Progress};
 use tidyframe::resources::Budget;
 use tidyframe::{execute, gui};
@@ -36,7 +36,7 @@ struct Args {
     /// Similarity: maximum distance 0-64 / Ähnlichkeit: maximaler Abstand
     #[arg(long, default_value_t = 6)]
     threshold: u32,
-    /// Detect subjects (people, animals, vehicles, food) and sort into subjects/… / Motive erkennen und nach motive/… sortieren
+    /// Find content groups automatically and sort into subjects/<group> / Inhaltsgruppen selbst finden und nach motive/<gruppe> sortieren
     #[arg(long, alias = "classify")]
     by_class: bool,
     /// Show debug log lines / Detail-Protokoll anzeigen
@@ -107,6 +107,9 @@ fn main() -> anyhow::Result<()> {
     println!("{}", tidyframe::tr!("Gefunden: {}", "Found: {}", rep.scanned));
     for b in ALL_BUCKETS.into_iter().filter(|b| cfg.by_class || !b.is_subject()) {
         println!("{}: {}", b.dir(cfg.lang), rep.count(b));
+    }
+    for g in &rep.groups {
+        println!("  {}/{}: {}", Bucket::Subjects.dir(cfg.lang), g.name, g.files.len());
     }
     println!("{}", if rep.dry_run { tidyframe::tr!("Trockenlauf: nichts verschoben (mit --apply ausführen)", "Dry run: nothing moved (run with --apply)") } else { tidyframe::tr!("Verschoben: {}", "Moved: {}", rep.applied) });
     Ok(())

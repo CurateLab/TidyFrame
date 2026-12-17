@@ -57,7 +57,11 @@ pub(crate) fn move_verified(from: &Path, to: &Path) -> Result<()> {
 /// so `root/102APPLE/IMG.JPG` goes to `root/similar_to_review/102APPLE/IMG.JPG`.
 pub fn target_dir(root: &Path, lang: Lang, m: &PlannedMove) -> PathBuf {
     let sub = m.from.parent().and_then(|p| p.strip_prefix(root).ok()).unwrap_or(Path::new(""));
-    root.join(m.bucket.rel(lang)).join(sub)
+    let base = root.join(m.bucket.rel(lang));
+    match &m.group {
+        Some(g) => base.join(g).join(sub),
+        None => base.join(sub),
+    }
 }
 
 /// Executes the plan and writes a journal. Returns the moves actually made.
@@ -134,13 +138,13 @@ mod tests {
     #[test]
     fn target_keeps_subfolders() {
         let root = Path::new("R");
-        let mv = |from: PathBuf| PlannedMove { from, bucket: Bucket::Similar, keep: None };
+        let mv = |from: PathBuf| PlannedMove { from, bucket: Bucket::Similar, keep: None, group: None };
         let deep = mv(root.join("102APPLE").join("a").join("IMG_1.JPG"));
         assert_eq!(target_dir(root, Lang::En, &deep), root.join("similar_to_review").join("102APPLE").join("a"));
         let top = mv(root.join("IMG_2.JPG"));
         assert_eq!(target_dir(root, Lang::En, &top), root.join("similar_to_review"));
-        let subj = PlannedMove { from: root.join("x").join("p.jpg"), bucket: Bucket::People, keep: None };
-        assert_eq!(target_dir(root, Lang::De, &subj), root.join("motive").join("personen").join("x"));
+        let subj = PlannedMove { from: root.join("x").join("p.jpg"), bucket: Bucket::Subjects, keep: None, group: Some("platine".into()) };
+        assert_eq!(target_dir(root, Lang::De, &subj), root.join("motive").join("platine").join("x"));
     }
 
     #[test]
@@ -150,7 +154,7 @@ mod tests {
         fs::create_dir_all(r.join("102APPLE")).unwrap();
         let f = r.join("102APPLE").join("IMG_1.JPG");
         fs::write(&f, b"x").unwrap();
-        let moves = [PlannedMove { from: f.clone(), bucket: Bucket::Similar, keep: None }];
+        let moves = [PlannedMove { from: f.clone(), bucket: Bucket::Similar, keep: None, group: None }];
         let done = run(r, Lang::En, &moves, |_, _| {}).unwrap();
         assert_eq!(done[0].to, r.join("similar_to_review").join("102APPLE").join("IMG_1.JPG"));
         assert!(!f.exists());

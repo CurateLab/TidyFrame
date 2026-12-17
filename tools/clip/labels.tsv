@@ -1,0 +1,185 @@
+# Vocabulary for the automatic content groups: words are bundled into topics; a topic becomes a group only if enough photos match it.
+# english name<TAB>german name<TAB>CLIP prompt (empty = "a photo of <english>")<TAB>topic (english)<TAB>topic (german)
+people	menschen	a photo of people	people	menschen
+portrait	portraet	a portrait photo of a person	people	menschen
+selfie	selfie	a selfie	people	menschen
+group photo	gruppenfoto	a group photo of several people	people	menschen
+baby	baby	a photo of a baby	children	kinder
+children	kinder	a photo of children playing	children	kinder
+family	familie	a family photo	people	menschen
+wedding	hochzeit	a photo of a wedding	people	menschen
+party	feier	a photo of a party	people	menschen
+concert	konzert	a photo of a concert	people	menschen
+sports	sport	a photo of people doing sports	sports	sport
+football	fussball	a photo of a football game	sports	sport
+dog	hund	a photo of a dog	animals	tiere
+cat	katze	a photo of a cat	animals	tiere
+bird	vogel	a photo of a bird	animals	tiere
+horse	pferd	a photo of a horse	animals	tiere
+fish	fische	a photo of fish	animals	tiere
+insect	insekten	a photo of an insect	animals	tiere
+farm animals	nutztiere	a photo of farm animals	animals	tiere
+zoo animals	zootiere	a photo of animals in a zoo	animals	tiere
+car	auto	a photo of a car	vehicles	fahrzeuge
+motorcycle	motorrad	a photo of a motorcycle	vehicles	fahrzeuge
+bicycle	fahrrad	a photo of a bicycle	vehicles	fahrzeuge
+truck	lkw	a photo of a truck	vehicles	fahrzeuge
+bus	bus	a photo of a bus	vehicles	fahrzeuge
+train	zug	a photo of a train	vehicles	fahrzeuge
+airplane	flugzeug	a photo of an airplane	vehicles	fahrzeuge
+boat	boot	a photo of a boat	vehicles	fahrzeuge
+car interior	auto_innenraum	a photo of the inside of a car	vehicles	fahrzeuge
+engine	motor	a photo of an engine	vehicles	fahrzeuge
+tractor	traktor	a photo of a tractor	vehicles	fahrzeuge
+food	essen	a photo of food on a plate	food	essen
+cake	kuchen	a photo of a cake	food	essen
+pizza	pizza	a photo of a pizza	food	essen
+drinks	getraenke	a photo of drinks	food	essen
+coffee	kaffee	a photo of coffee	food	essen
+fruit	obst	a photo of fruit	food	essen
+vegetables	gemuese	a photo of vegetables	food	essen
+restaurant	restaurant	a photo of a restaurant	food	essen
+cooking	kochen	a photo of cooking in a kitchen	food	essen
+barbecue	grillen	a photo of a barbecue	food	essen
+electronics	elektronik	a photo of electronic devices	electronics	elektronik
+circuit board	platine	a photo of an electronic circuit board	electronics	elektronik
+electronic components	bauteile	a photo of electronic components	electronics	elektronik
+cables	kabel	a photo of cables and wires	electronics	elektronik
+soldering	loeten	a photo of soldering electronics	electronics	elektronik
+computer	computer	a photo of a computer	electronics	elektronik
+laptop	laptop	a photo of a laptop	electronics	elektronik
+monitor	bildschirm	a photo of a computer monitor	screens	bildschirm
+smartphone	smartphone	a photo of a smartphone	electronics	elektronik
+tablet	tablet	a photo of a tablet computer	electronics	elektronik
+television	fernseher	a photo of a television	screens	bildschirm
+camera	kamera	a photo of a camera	electronics	elektronik
+3d printer	3d_drucker	a photo of a 3d printer	electronics	elektronik
+3d printed part	3d_druck	a photo of a 3d printed part	electronics	elektronik
+robot	roboter	a photo of a robot	electronics	elektronik
+drone	drohne	a photo of a drone	electronics	elektronik
+tools	werkzeug	a photo of tools	workshop	werkstatt
+workshop	werkstatt	a photo of a workshop	workshop	werkstatt
+machine	maschine	a photo of a machine	workshop	werkstatt
+screws	schrauben	a photo of screws and small parts	workshop	werkstatt
+measuring instrument	messgeraet	a photo of a measuring instrument	electronics	elektronik
+oscilloscope	oszilloskop	a photo of an oscilloscope	electronics	elektronik
+battery	akku	a photo of a battery	electronics	elektronik
+solar panel	solar	a photo of solar panels	electronics	elektronik
+lamp	lampe	a photo of a lamp	home installation	haustechnik
+household appliance	haushaltsgeraet	a photo of a household appliance	home installation	haustechnik
+furniture	moebel	a photo of furniture	home	wohnen
+kitchen	kueche	a photo of a kitchen	home	wohnen
+bathroom	bad	a photo of a bathroom	home	wohnen
+bedroom	schlafzimmer	a photo of a bedroom	home	wohnen
+living room	wohnzimmer	a photo of a living room	home	wohnen
+office	buero	a photo of an office	home	wohnen
+construction site	baustelle	a photo of a construction site	workshop	werkstatt
+renovation	renovierung	a photo of a room being renovated	workshop	werkstatt
+house	haus	a photo of a house	buildings	gebaeude
+building	gebaeude	a photo of a building	buildings	gebaeude
+church	kirche	a photo of a church	buildings	gebaeude
+castle	burg	a photo of a castle	buildings	gebaeude
+city	stadt	a photo of a city street	buildings	gebaeude
+street	strasse	a photo of a street	buildings	gebaeude
+bridge	bruecke	a photo of a bridge	buildings	gebaeude
+shop	geschaeft	a photo of a shop	buildings	gebaeude
+market	markt	a photo of a market	buildings	gebaeude
+airport	flughafen	a photo of an airport	buildings	gebaeude
+train station	bahnhof	a photo of a train station	buildings	gebaeude
+garden	garten	a photo of a garden	nature	natur
+flowers	blumen	a photo of flowers	nature	natur
+plants	pflanzen	a photo of plants	nature	natur
+trees	baeume	a photo of trees	nature	natur
+forest	wald	a photo of a forest	nature	natur
+mountains	berge	a photo of mountains	nature	natur
+lake	see	a photo of a lake	nature	natur
+river	fluss	a photo of a river	nature	natur
+beach	strand	a photo of a beach	beach	strand
+sea	meer	a photo of the sea	beach	strand
+sunset	sonnenuntergang	a photo of a sunset	nature	natur
+sky	himmel	a photo of the sky with clouds	nature	natur
+night	nacht	a photo taken at night	nature	natur
+snow	schnee	a photo of snow	nature	natur
+winter	winter	a photo of a winter landscape	nature	natur
+landscape	landschaft	a photo of a landscape	nature	natur
+field	feld	a photo of a field	nature	natur
+park	park	a photo of a park	nature	natur
+playground	spielplatz	a photo of a playground	children	kinder
+swimming pool	schwimmbad	a photo of a swimming pool	beach	strand
+hiking	wandern	a photo of hiking	sports	sport
+camping	camping	a photo of camping	beach	strand
+vacation	urlaub	a holiday photo	beach	strand
+fireworks	feuerwerk	a photo of fireworks	celebrations	feste
+christmas	weihnachten	a photo of christmas decorations	celebrations	feste
+birthday	geburtstag	a photo of a birthday party	children	kinder
+toys	spielzeug	a photo of toys	children	kinder
+lego	lego	a photo of lego bricks	children	kinder
+clothes	kleidung	a photo of clothes	things	gegenstaende
+shoes	schuhe	a photo of shoes	things	gegenstaende
+jewelry	schmuck	a photo of jewelry	things	gegenstaende
+watch	uhr	a photo of a wristwatch	things	gegenstaende
+bag	tasche	a photo of a bag	things	gegenstaende
+book	buecher	a photo of books	documents	dokumente
+art	kunst	a photo of a painting	pictures	bilder
+drawing	zeichnung	a photo of a drawing	pictures	bilder
+handwriting	handschrift	a photo of handwritten notes	documents	dokumente
+document	dokument	a photo of a printed document	documents	dokumente
+receipt	beleg	a photo of a receipt	documents	dokumente
+invoice	rechnung	a photo of an invoice	documents	dokumente
+letter	brief	a photo of a letter	documents	dokumente
+form	formular	a photo of a form	documents	dokumente
+id card	ausweis	a photo of an id card	documents	dokumente
+ticket	ticket	a photo of a ticket	documents	dokumente
+map	karte	a photo of a map	documents	dokumente
+sign	schild	a photo of a sign	buildings	gebaeude
+whiteboard	whiteboard	a photo of a whiteboard	documents	dokumente
+presentation	praesentation	a photo of a presentation slide	screens	bildschirm
+screenshot	screenshot	a screenshot of a phone screen	screens	bildschirm
+chat	chat	a screenshot of a chat conversation	screens	bildschirm
+website	webseite	a screenshot of a website	screens	bildschirm
+app	app	a screenshot of a mobile app	screens	bildschirm
+code	quellcode	a screenshot of source code	screens	bildschirm
+spreadsheet	tabelle	a screenshot of a spreadsheet	screens	bildschirm
+chart	diagramm	a chart or graph	screens	bildschirm
+schematic	schaltplan	an electronic schematic diagram	electronics	elektronik
+technical drawing	technische_zeichnung	a technical drawing	electronics	elektronik
+cad model	cad	a screenshot of a 3d cad model	electronics	elektronik
+meme	meme	a meme with text	screens	bildschirm
+text	text	an image with text	documents	dokumente
+qr code	qr_code	a photo of a qr code	screens	bildschirm
+barcode	barcode	a photo of a barcode	screens	bildschirm
+package	paket	a photo of a package	things	gegenstaende
+product	produkt	a product photo	things	gegenstaende
+medicine	medikamente	a photo of medicine	things	gegenstaende
+hospital	krankenhaus	a photo of a hospital	health	gesundheit
+injury	verletzung	a photo of a skin injury	health	gesundheit
+gym	fitness	a photo of a gym	sports	sport
+bike ride	radtour	a photo of a bike ride	sports	sport
+motorsport	motorsport	a photo of motorsport	vehicles	fahrzeuge
+aquarium	aquarium	a photo of an aquarium	animals	tiere
+museum	museum	a photo of a museum	buildings	gebaeude
+dark photo	dunkel	a very dark photo	photo style	bildstil
+blurry photo	unscharf	a blurry photo	photo style	bildstil
+black and white	schwarzweiss	a black and white photo	photo style	bildstil
+electrical installation	elektroinstallation	a photo of an electrical installation with wires	home installation	haustechnik
+fuse box	sicherungskasten	a photo of a fuse box	home installation	haustechnik
+electric meter	stromzaehler	a photo of an electricity meter	home installation	haustechnik
+power supply	netzteil	a photo of a power supply unit	electronics	elektronik
+led lights	led	a photo of led lights	electronics	elektronik
+dish	gericht	a photo of a meal on a plate	food	essen
+breakfast	fruehstueck	a photo of breakfast	food	essen
+dessert	dessert	a photo of a dessert	food	essen
+bread	brot	a photo of bread	food	essen
+snacks	snacks	a photo of snacks	food	essen
+groceries	lebensmittel	a photo of groceries	food	essen
+menu	speisekarte	a photo of a restaurant menu	food	essen
+book page	buchseite	a photo of a page in a book	documents	dokumente
+screen photo	bildschirmfoto	a photo of a computer screen with text	screens	bildschirm
+contract	vertrag	a photo of a contract document	documents	dokumente
+manual	anleitung	a photo of an instruction manual	documents	dokumente
+note	notiz	a photo of a handwritten note	documents	dokumente
+people at a table	menschen_am_tisch	a photo of people sitting at a table	people	menschen
+child eating	kind_isst	a photo of a child eating	children	kinder
+vineyard	weinberg	a photo of a vineyard with grapes	nature	natur
+bottles	flaschen	a photo of bottles	things	gegenstaende
+food packaging	verpackung	a photo of a food package	things	gegenstaende

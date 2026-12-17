@@ -85,8 +85,19 @@ pub struct Report {
     pub moves: Vec<PlannedMove>,
     pub applied: usize,
     pub dry_run: bool,
-    /// Subjects were detected and planned.
+    /// Content groups were searched and planned.
     pub by_class: bool,
+    /// Groups found in this run (folder name, files), largest first; all of them are planned.
+    pub groups: Vec<FoundGroup>,
+}
+
+/// A content group found by stage 5, as shown to the user for choosing.
+#[derive(Debug, Clone)]
+pub struct FoundGroup {
+    pub name: String,
+    /// Files, most typical first.
+    pub files: Vec<std::path::PathBuf>,
+    pub cohesion: f32,
 }
 
 impl Report {
@@ -206,8 +217,8 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
         }
     }
     let mut exact: HashMap<&str, Vec<usize>> = HashMap::new();
-    for i in 0..files.len() {
-        if let (false, Some(h)) = (an[i].broken, an[i].blake3.as_deref()) {
+    for (i, a) in an.iter().enumerate().take(files.len()) {
+        if let (false, Some(h)) = (a.broken, a.blake3.as_deref()) {
             exact.entry(h).or_default().push(i);
         }
     }
@@ -296,9 +307,11 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
         return cancelled(&files, &an);
     }
     let mut moves = moves;
+    let mut found = Vec::new();
     if cfg.by_class {
-        if !classify_stage(&pool, &files, &mut an, &mut moves, budget, progress)? {
-            return cancelled(&files, &an);
+        match classify_stage(&pool, cfg, &files, &mut an, &mut moves, budget, progress)? {
+            Some(g) => found = g,
+            None => return cancelled(&files, &an),
         }
         save(&files, &an);
     }
@@ -307,10 +320,14 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
         let why = match (m.bucket, &m.keep) {
             (Bucket::Duplicates, Some(k)) => crate::tr!("identischer Inhalt wie {}", "identical content to {}", k.display()),
             (Bucket::Similar, Some(k)) => crate::tr!("ähnlich zu {}", "similar to {}", k.display()),
-            (b, _) if b.is_subject() => crate::tr!("Motiv erkannt", "subject detected"),
+            (b, _) if b.is_subject() => crate::tr!("Inhaltsgruppe", "content group"),
             _ => crate::tr!("Datei defekt", "file is broken"),
         };
-        let line = format!("{} {} → {} ({why})", crate::tr!("Plan:", "Plan:"), m.from.display(), m.bucket.rel(cfg.lang).display());
+        let mut to = m.bucket.rel(cfg.lang);
+        if let Some(g) = &m.group {
+            to.push(g);
+        }
+        let line = format!("{} {} → {} ({why})", crate::tr!("Plan:", "Plan:"), m.from.display(), to.display());
         if n < SHOWN {
             log::info(line);
         } else {
@@ -322,7 +339,7 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
     }
     log::info(crate::tr!("Plan fertig: {} Verschiebungen bei {} Bildern", "Plan ready: {} moves among {} images", moves.len(), files.len()));
 
-    let mut report = Report { scanned: files.len(), moves, applied: 0, dry_run: cfg.dry_run, by_class: cfg.by_class };
+    let mut report = Report { scanned: files.len(), moves, applied: 0, dry_run: cfg.dry_run, by_class: cfg.by_class, groups: found };
     if !cfg.dry_run {
         progress.begin(Step::Move, report.moves.len());
         let applied = execute::run(&cfg.root, cfg.lang, &report.moves, |i, p| {
@@ -338,21 +355,40 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
     Ok(report)
 }
 
-/// Stage 5: determine the subject of the images that would otherwise stay (originals and unique images)
-/// and plan them into `subjects/<group>`. `false` = cancelled.
+/// Stage 5: content fingerprints for the images that would otherwise stay (originals and unique
+/// images), then automatic groups, planned into `subjects/<group>`. With `cfg.groups` (the user's
+/// choice) nothing is searched; exactly those files are planned. `None` = cancelled.
 fn classify_stage(
     pool: &rayon::ThreadPool,
+    cfg: &Config,
     files: &[FileEntry],
     an: &mut [Analysis],
     moves: &mut Vec<PlannedMove>,
     budget: &Budget,
     progress: &Progress,
-) -> Result<bool> {
-    use crate::classify::{self, Detector, Subject};
-    let moved: std::collections::HashSet<&std::path::Path> = moves.iter().map(|m| m.from.as_path()).collect();
-    let stays: Vec<usize> = (0..files.len()).filter(|&i| !an[i].broken && !moved.contains(files[i].path.as_path())).collect();
-    drop(moved);
-    let todo: Vec<usize> = stays.iter().copied().filter(|&i| an[i].subject.is_none() && !hashing::is_heif(&files[i].path)).collect();
+) -> Result<Option<Vec<FoundGroup>>> {
+    use crate::classify::{self, Embedder};
+    let moved: std::collections::HashSet<std::path::PathBuf> = moves.iter().map(|m| m.from.clone()).collect();
+    let stays: Vec<usize> = (0..files.len()).filter(|&i| !an[i].broken && !moved.contains(&files[i].path)).collect();
+    if let Some(chosen) = &cfg.groups {
+        let stay_set: std::collections::HashSet<&std::path::Path> = stays.iter().map(|&i| files[i].path.as_path()).collect();
+        let mut out = Vec::new();
+        for (name, list) in chosen {
+            let name = crate::groups::folder_name(name);
+            let fs: Vec<_> = list.iter().filter(|p| stay_set.contains(p.as_path())).cloned().collect();
+            for p in &fs {
+                moves.push(PlannedMove { from: p.clone(), bucket: Bucket::Subjects, keep: None, group: Some(name.clone()) });
+            }
+            out.push(FoundGroup { name, files: fs, cohesion: 1.0 });
+        }
+        log::info(crate::tr!("Motive: {} ausgewählte Gruppen", "Subjects: {} chosen groups", out.len()));
+        return Ok(Some(out));
+    }
+    let todo: Vec<usize> = stays
+        .iter()
+        .copied()
+        .filter(|&i| an[i].embed.as_deref().and_then(classify::decode).is_none() && !hashing::is_heif(&files[i].path))
+        .collect();
     if !todo.is_empty() {
         let (Some(model), Some(_)) = (classify::find_model(), classify::find_runtime()) else {
             log::warn(crate::tr!(
@@ -362,43 +398,41 @@ fn classify_stage(
                 classify::MODEL_FILE,
                 classify::RUNTIME_FILE
             ));
-            return Ok(true);
+            return Ok(Some(Vec::new()));
         };
-        // One session per worker (ONNX Runtime needs &mut). With the GPU two sessions keep it busy
-        // while the CPU workers only decode the images; on the CPU the cores are split up.
+        // One session per worker (ONNX Runtime needs &mut). With the GPU a few sessions keep it busy
+        // while the CPU workers decode; on the CPU the cores are split up.
         let cpu_n = (budget.threads() / 4).clamp(1, 4);
-        let first = match Detector::new(&model, 1, cfg!(feature = "gpu")) {
+        let first = match Embedder::new(&model, 1, cfg!(feature = "gpu")) {
             Ok(d) if d.gpu => Ok(d),
-            Ok(_) => Detector::new(&model, (budget.threads() / cpu_n).max(1), false),
+            Ok(_) => Embedder::new(&model, (budget.threads() / cpu_n).max(1), false),
             Err(e) => Err(e),
         };
         let first = match first {
             Ok(d) => d,
             Err(e) => {
                 log::warn(crate::tr!("Motive: Modell lässt sich nicht laden, Stufe übersprungen ({})", "Subjects: cannot load the model, stage skipped ({})", e));
-                return Ok(true);
+                return Ok(Some(Vec::new()));
             }
         };
         let on_gpu = first.gpu;
-        let n = if on_gpu { 2 } else { cpu_n };
+        let n = if on_gpu { 3 } else { cpu_n };
         let intra = if on_gpu { 1 } else { (budget.threads() / n).max(1) };
         let mut dets = vec![first];
         while dets.len() < n {
-            match Detector::new(&model, intra, on_gpu) {
+            match Embedder::new(&model, intra, on_gpu) {
                 Ok(d) => dets.push(d),
                 Err(_) => break,
             }
         }
         let n = dets.len();
         log::info(crate::tr!(
-            "Motive: {} Bilder werden geprüft ({} schon im Cache), Modell {} · {} Sitzung(en) × {} Kerne{}",
-            "Subjects: checking {} images ({} already cached), model {} · {} session(s) × {} cores{}",
+            "Motive: {} Bilder werden angesehen ({} schon im Cache) · {} Sitzung(en){}",
+            "Subjects: looking at {} images ({} already cached) · {} session(s){}",
             todo.len(),
             stays.len() - todo.len(),
-            model.display(),
             n,
-            intra,
-            if dets.iter().any(|d| d.gpu) { crate::tr!(" · GPU-Anteil {} %", " · GPU share {} %", budget.gpu_percent()) } else { String::new() }
+            if on_gpu { crate::tr!(" auf der GPU (bis {} %)", " on the GPU (up to {} %)", budget.gpu_percent()) } else { crate::tr!(" auf der CPU", " on the CPU") }
         ));
         let free = Mutex::new(dets);
         progress.begin(Step::Classify, todo.len());
@@ -406,61 +440,49 @@ fn classify_stage(
             let _m = budget.acquire_mem(files[i].size.max(1 << 20));
             *progress.current.lock().unwrap() = files[i].path.display().to_string();
             // Decode on this CPU worker; only the network run needs a session.
-            let prep = classify::prepare(&files[i].path)?;
+            let input = classify::prepare(&files[i].path)?;
             let mut d = loop {
                 if let Some(d) = free.lock().unwrap().pop() {
                     break d;
                 }
-                std::thread::sleep(std::time::Duration::from_millis(5));
+                std::thread::sleep(std::time::Duration::from_millis(2));
             };
             let t = Instant::now();
-            let r = d.detect_prepared(&prep).ok().map(|x| classify::decide(&x));
+            let r = d.embed(input).ok();
             // GPU slider: pauses between images limit the share (applies live).
             if d.gpu {
                 let p = budget.gpu_percent().clamp(1, 100) as u32;
                 std::thread::sleep(t.elapsed() * (100 - p) / p);
             }
             free.lock().unwrap().push(d);
-            log::debug(crate::tr!("Motiv: {} → {:?} ({} ms)", "Subject: {} → {:?} ({} ms)", files[i].path.display(), r, t.elapsed().as_millis()));
-            r
+            r.map(|v| classify::encode(&v))
         }) else {
-            return Ok(false);
+            return Ok(None);
         };
         for (&i, r) in todo.iter().zip(res) {
-            an[i].subject = r;
+            an[i].embed = r;
         }
     }
-    let counts = plan_subjects(files, an, moves);
-    let c = |s| counts.get(&s).copied().unwrap_or(0);
+    let with: Vec<(usize, Vec<f32>)> = stays.iter().filter_map(|&i| an[i].embed.as_deref().and_then(classify::decode).map(|v| (i, v))).collect();
+    let emb: Vec<Vec<f32>> = with.iter().map(|(_, v)| v.clone()).collect();
+    let found = crate::groups::find(&emb, cfg.lang);
+    let mut out = Vec::new();
+    for g in found {
+        let fs: Vec<_> = g.members.iter().map(|&k| files[with[k].0].path.clone()).collect();
+        for p in &fs {
+            moves.push(PlannedMove { from: p.clone(), bucket: Bucket::Subjects, keep: None, group: Some(g.name.clone()) });
+        }
+        out.push(FoundGroup { name: g.name, files: fs, cohesion: g.cohesion });
+    }
+    let grouped: usize = out.iter().map(|g| g.files.len()).sum();
     log::info(crate::tr!(
-        "Motive: {} Menschen · {} Tiere · {} Fahrzeuge · {} Essen · {} ohne klares Motiv (bleiben liegen)",
-        "Subjects: {} people · {} animals · {} vehicles · {} food · {} without a clear subject (stay)",
-        c(Subject::People),
-        c(Subject::Animals),
-        c(Subject::Vehicles),
-        c(Subject::Food),
-        c(Subject::Other)
+        "Motive: {} Gruppen gefunden ({}) · {} Bilder ohne Gruppe bleiben liegen",
+        "Subjects: {} groups found ({}) · {} images without a group stay",
+        out.len(),
+        out.iter().map(|g| format!("{} {}", g.name, g.files.len())).collect::<Vec<_>>().join(", "),
+        stays.len() - grouped
     ));
-    Ok(true)
-}
-
-/// Plans images with a detected subject into `subjects/<group>`; only those that would otherwise stay.
-/// Returns the count per subject (including `Other`).
-pub fn plan_subjects(files: &[FileEntry], an: &[Analysis], moves: &mut Vec<PlannedMove>) -> HashMap<crate::classify::Subject, usize> {
-    let moved: std::collections::HashSet<std::path::PathBuf> = moves.iter().map(|m| m.from.clone()).collect();
-    let mut counts = HashMap::new();
-    for (f, a) in files.iter().zip(an) {
-        let Some(s) = a.subject else { continue };
-        if a.broken || moved.contains(&f.path) {
-            continue;
-        }
-        *counts.entry(s).or_default() += 1;
-        if let Some(b) = s.bucket() {
-            moves.push(PlannedMove { from: f.path.clone(), bucket: b, keep: None });
-        }
-    }
-    moves.sort_by(|a, b| a.from.cmp(&b.from));
-    counts
+    Ok(Some(out))
 }
 
 #[cfg(test)]
@@ -498,33 +520,29 @@ mod tests {
     }
 
     #[test]
-    fn subjects_only_for_images_that_stay() {
-        use crate::classify::Subject;
-        let f = |n: &str| FileEntry { path: n.into(), size: 1, mtime: 1 };
-        let a = |s: Option<Subject>, broken: bool| Analysis { subject: s, broken, ..Default::default() };
-        let files = [f("child.jpg"), f("dog.jpg"), f("copy.jpg"), f("tree.jpg"), f("broken.jpg"), f("new.jpg")];
-        let an = [
-            a(Some(Subject::People), false),
-            a(Some(Subject::Animals), false),
-            a(Some(Subject::People), false), // already planned as a copy
-            a(Some(Subject::Other), false),
-            a(Some(Subject::Food), true),
-            a(None, false), // not checked
-        ];
-        let mut moves = vec![PlannedMove { from: "copy.jpg".into(), bucket: Bucket::Duplicates, keep: Some("child.jpg".into()) }];
-        let counts = plan_subjects(&files, &an, &mut moves);
-        let get = |n: &str| moves.iter().filter(|m| m.from == std::path::Path::new(n)).map(|m| m.bucket).collect::<Vec<_>>();
-        assert_eq!(get("child.jpg"), [Bucket::People]);
-        assert_eq!(get("dog.jpg"), [Bucket::Animals]);
-        assert_eq!(get("copy.jpg"), [Bucket::Duplicates]);
-        assert!(get("tree.jpg").is_empty() && get("broken.jpg").is_empty() && get("new.jpg").is_empty());
-        assert_eq!(counts[&Subject::People], 1);
-        assert_eq!(counts[&Subject::Other], 1);
+    fn chosen_groups_only_for_images_that_stay() {
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        png(&r.join("a.png"), 0);
+        png(&r.join("b.png"), 120);
+        png(&r.join("c.png"), 240);
+        let mut cfg = Config::new(r.to_path_buf());
+        cfg.by_class = true;
+        cfg.groups = Some(vec![("Platine/1".into(), vec![r.join("a.png"), r.join("gone.png")]), ("leer".into(), vec![])]);
+        cfg.dry_run = false;
+        let rep = run(&cfg, &Budget::new(50), &Arc::new(Progress::default())).unwrap();
+        assert_eq!(rep.groups[0].name, "Platine_1");
+        assert_eq!(rep.groups[0].files, [r.join("a.png")]);
+        let sub = r.join("subjects");
+        assert!(sub.join("Platine_1").join("a.png").exists());
+        assert_eq!(walkdir::WalkDir::new(&sub).into_iter().flatten().filter(|e| e.file_type().is_file()).count(), 1, "only the chosen file");
+        execute::undo_last(r).unwrap();
+        assert!(r.join("a.png").exists());
     }
 
     #[test]
     fn by_class_dry_run_moves_nothing() {
-        // With a model (models/ in the project) the real detection runs; without a model the stage is skipped.
+        // With a model (models/ in the project) the real embedding runs; without a model the stage is skipped.
         let d = tempfile::tempdir().unwrap();
         let r = d.path();
         png(&r.join("a.png"), 0);

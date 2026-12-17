@@ -1,5 +1,5 @@
 # Fetches everything needed for subject detection into models\ and verifies the SHA-256:
-#   yolox_s.onnx      YOLOX-S detection model (Megvii, Apache-2.0)
+#   clip_vision.onnx  CLIP ViT-B/32 image encoder, fp16 (OpenAI CLIP via Xenova/clip-vit-base-patch32, MIT)
 #   onnxruntime.dll   ONNX Runtime 1.24.4 with DirectML (Microsoft, MIT) + license texts
 #   DirectML.dll      DirectML 1.15.4 for the GPU (Microsoft, redistributable) + license texts
 # None of this is in Git; the installer bundles it. Usage: powershell -File tools\fetch_model.ps1
@@ -23,8 +23,9 @@ function Get-Checked($url, $file, $sha) {
     Move-Item -Force $tmp $file
 }
 
-Get-Checked 'https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_s.onnx' `
-    (Join-Path $dir 'yolox_s.onnx') 'C5C2D13E59AE883E6AF3B45DAEA64AF4833A4951C92D116EC270D9DDBE998063'
+# Pinned to a fixed revision so the hash cannot change under us.
+Get-Checked 'https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523/onnx/vision_model_fp16.onnx' `
+    (Join-Path $dir 'clip_vision.onnx') '35C4E0FB0AEEE527DCDE1693520B214A34424A786BABD530F35366BAD5844EFD'
 
 # ONNX Runtime with DirectML (GPU, falls back to CPU) and DirectML itself, both from nuget.org.
 # 1.24.4 is the newest ONNX Runtime release that ships DirectML.

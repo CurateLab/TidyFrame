@@ -12,6 +12,8 @@ pub struct PlannedMove {
     pub bucket: Bucket,
     /// The original that is kept (not for errors).
     pub keep: Option<PathBuf>,
+    /// Content group folder below `subjects/` (only for `Bucket::Subjects`).
+    pub group: Option<String>,
 }
 
 pub struct Item<'a> {
@@ -34,14 +36,17 @@ pub fn best_index(files: &[FileEntry], idxs: &[usize]) -> usize {
 }
 
 /// `fine` returns the fine hash (stage 4) for the given item indices, only for unclear pairs.
-pub fn build(items: &[Item], threshold: u32, fine: &dyn Fn(&[usize]) -> Vec<Option<[u64; 4]>>) -> Vec<PlannedMove> {
+/// Computes the fine hashes for the given item indices (None = cannot decode).
+pub type FineHashes<'a> = &'a dyn Fn(&[usize]) -> Vec<Option<[u64; 4]>>;
+
+pub fn build(items: &[Item], threshold: u32, fine: FineHashes) -> Vec<PlannedMove> {
     let mut moves = Vec::new();
     let mut taken = vec![false; items.len()];
 
     // Broken files
     for (i, it) in items.iter().enumerate() {
         if it.analysis.broken {
-            moves.push(PlannedMove { from: it.file.path.clone(), bucket: Bucket::Errors, keep: None });
+            moves.push(PlannedMove { from: it.file.path.clone(), bucket: Bucket::Errors, keep: None, group: None });
             taken[i] = true;
         }
     }
@@ -61,6 +66,7 @@ pub fn build(items: &[Item], threshold: u32, fine: &dyn Fn(&[usize]) -> Vec<Opti
                     from: items[i].file.path.clone(),
                     bucket: Bucket::Duplicates,
                     keep: Some(items[best].file.path.clone()),
+                    group: None,
                 });
                 taken[i] = true;
             }
@@ -70,7 +76,7 @@ pub fn build(items: &[Item], threshold: u32, fine: &dyn Fn(&[usize]) -> Vec<Opti
     // Similar images (perceptual hash), only among the remaining images
     let cand: Vec<usize> = (0..items.len()).filter(|&i| !taken[i] && items[i].analysis.dhash.is_some()).collect();
     let mut parent: Vec<usize> = (0..cand.len()).collect();
-    fn find(p: &mut Vec<usize>, x: usize) -> usize {
+    fn find(p: &mut [usize], x: usize) -> usize {
         let mut r = x;
         while p[r] != r {
             r = p[r];
@@ -142,9 +148,9 @@ pub fn build(items: &[Item], threshold: u32, fine: &dyn Fn(&[usize]) -> Vec<Opti
         accepted
     ));
     let mut sim: HashMap<usize, Vec<usize>> = HashMap::new();
-    for a in 0..cand.len() {
+    for (a, &c) in cand.iter().enumerate() {
         let r = find(&mut parent, a);
-        sim.entry(r).or_default().push(cand[a]);
+        sim.entry(r).or_default().push(c);
     }
     for idxs in sim.values().filter(|g| g.len() > 1) {
         let best = *idxs.iter().reduce(|a, b| if better(&items[*b], &items[*a]) { b } else { a }).unwrap();
@@ -156,6 +162,7 @@ pub fn build(items: &[Item], threshold: u32, fine: &dyn Fn(&[usize]) -> Vec<Opti
                     from: items[i].file.path.clone(),
                     bucket: Bucket::Similar,
                     keep: Some(items[best].file.path.clone()),
+                    group: None,
                 });
             }
         }
@@ -177,7 +184,7 @@ mod tests {
 
     #[test]
     fn exact_similar_broken() {
-        let v = vec![
+        let v = [
             mk("a.jpg", 1, "h1", Some(0), false),
             mk("a_copy.jpg", 2, "h1", Some(0), false),
             mk("b.jpg", 3, "h2", Some(0b11), false),
@@ -186,7 +193,7 @@ mod tests {
         ];
         let items: Vec<Item> = v.iter().map(|(f, a)| Item { file: f, analysis: a }).collect();
         let m = build(&items, 6, &|idx| vec![None; idx.len()]);
-        let get = |n: &str| m.iter().find(|x| x.from == PathBuf::from(n)).map(|x| x.bucket);
+        let get = |n: &str| m.iter().find(|x| x.from == std::path::Path::new(n)).map(|x| x.bucket);
         assert_eq!(get("a_copy.jpg"), Some(Bucket::Duplicates));
         assert_eq!(get("b.jpg"), Some(Bucket::Similar));
         assert_eq!(get("x.jpg"), Some(Bucket::Errors));
@@ -197,7 +204,7 @@ mod tests {
     #[test]
     fn unclear_pairs_use_fine_stage() {
         // dHash distance 8: above "sure" (3), below "maybe" (12) -> the fine check decides.
-        let v = vec![mk("p.jpg", 1, "h1", Some(0), false), mk("q.jpg", 2, "h2", Some(0xFF), false)];
+        let v = [mk("p.jpg", 1, "h1", Some(0), false), mk("q.jpg", 2, "h2", Some(0xFF), false)];
         let items: Vec<Item> = v.iter().map(|(f, a)| Item { file: f, analysis: a }).collect();
         let close = build(&items, 6, &|idx| vec![Some([1, 0, 0, 0]); idx.len()]);
         assert_eq!(close.len(), 1);

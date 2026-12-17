@@ -46,7 +46,7 @@ Priority: **M** = must (v0.1), **S** = should (v0.2), **K** = could (later).
 | S-02 | Exact duplicates (hash) → `_duplicates_2_delete` (German: `_duplikate_2_delete`) | M |
 | S-03 | Similar images (perceptual hash) → `similar_to_review` (German: `aehnlich_zum_pruefen`) | M |
 | S-04 | Broken/unreadable files → `errors` (German: `fehler`) | M |
-| S-05 | Person detection with high sensitivity (YOLO; target ~56/57 recall, false positives are ok) → `subjects/people` (German: `motive/personen`); plus animals, vehicles, food | S |
+| S-05 | Content groups found from the images themselves (no predefined classes to enter), chosen and renamed by the user after the analysis → `subjects/<group>` (German: `motive/<gruppe>`) | S |
 | S-06 | Topic sorting locally via CLIP into topic folders | S |
 | S-07 | HEIC/HEIF readable without the Windows extension | S |
 | S-08 | Folder convention: `_2_delete` = safe to delete; `_to_review` (German: `_zum_pruefen`) = the user reviews it | M |

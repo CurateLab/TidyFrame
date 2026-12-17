@@ -43,15 +43,12 @@ pub enum Bucket {
     Duplicates,
     Similar,
     Errors,
-    /// Subject folders (stage 5, only on request): `subjects/<group>` (German: `motive/<gruppe>`).
-    People,
-    Animals,
-    Vehicles,
-    Food,
+    /// Automatically found content groups (stage 5, only on request): `subjects/<group>`
+    /// (German: `motive/<gruppe>`); the group's folder name is in `PlannedMove::group`.
+    Subjects,
 }
 
-pub const ALL_BUCKETS: [Bucket; 7] =
-    [Bucket::Duplicates, Bucket::Similar, Bucket::Errors, Bucket::People, Bucket::Animals, Bucket::Vehicles, Bucket::Food];
+pub const ALL_BUCKETS: [Bucket; 4] = [Bucket::Duplicates, Bucket::Similar, Bucket::Errors, Bucket::Subjects];
 
 
 impl Bucket {
@@ -63,14 +60,8 @@ impl Bucket {
             (Bucket::Similar, Lang::En) => "similar_to_review",
             (Bucket::Errors, Lang::De) => "fehler",
             (Bucket::Errors, Lang::En) => "errors",
-            (Bucket::People, Lang::De) => "motive/personen",
-            (Bucket::People, Lang::En) => "subjects/people",
-            (Bucket::Animals, Lang::De) => "motive/tiere",
-            (Bucket::Animals, Lang::En) => "subjects/animals",
-            (Bucket::Vehicles, Lang::De) => "motive/fahrzeuge",
-            (Bucket::Vehicles, Lang::En) => "subjects/vehicles",
-            (Bucket::Food, Lang::De) => "motive/essen",
-            (Bucket::Food, Lang::En) => "subjects/food",
+            (Bucket::Subjects, Lang::De) => "motive",
+            (Bucket::Subjects, Lang::En) => "subjects",
         }
     }
     /// Target folder relative to the sorted folder, with the system's path separator.
@@ -78,7 +69,7 @@ impl Bucket {
         self.dir(lang).split('/').collect()
     }
     pub fn is_subject(self) -> bool {
-        matches!(self, Bucket::People | Bucket::Animals | Bucket::Vehicles | Bucket::Food)
+        self == Bucket::Subjects
     }
 }
 
@@ -99,8 +90,11 @@ pub struct Config {
     pub lang: Lang,
     /// Maximum Hamming distance (0..=64) for "similar".
     pub similar_threshold: u32,
-    /// Stage 5: detect subjects and plan them into `subjects/<group>` (only on request).
+    /// Stage 5: find content groups and plan them into `subjects/<group>` (only on request).
     pub by_class: bool,
+    /// Groups the user accepted (folder name, files). When set, stage 5 does not search again
+    /// but moves exactly these files (only those that would otherwise stay).
+    pub groups: Option<Vec<(String, Vec<PathBuf>)>>,
 }
 
 impl Config {
@@ -111,6 +105,7 @@ impl Config {
             lang: Lang::En,
             similar_threshold: 6,
             by_class: false,
+            groups: None,
         }
     }
 }
@@ -125,7 +120,7 @@ mod tests {
         assert!(is_managed_dir("subjects"));
         assert!(is_managed_dir("fehler"));
         assert!(!is_managed_dir("personen"));
-        assert_eq!(Bucket::People.rel(Lang::De), PathBuf::from("motive").join("personen"));
-        assert!(Bucket::Food.is_subject() && !Bucket::Errors.is_subject());
+        assert_eq!(Bucket::Subjects.rel(Lang::De), PathBuf::from("motive"));
+        assert!(Bucket::Subjects.is_subject() && !Bucket::Errors.is_subject());
     }
 }

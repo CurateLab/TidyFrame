@@ -45,7 +45,7 @@ impl Budget {
             ram_percent: Arc::new(AtomicUsize::new(25)),
             ram_total: sys.total_memory().max(1),
             ram_in_flight: Arc::new(AtomicU64::new(0)),
-            gpu_percent: Arc::new(AtomicUsize::new(75)),
+            gpu_percent: Arc::new(AtomicUsize::new(80)),
         }
     }
     pub fn set_ram_percent(&self, p: usize) {
