@@ -95,23 +95,23 @@ fn setup_asset(release: &serde_json::Value) -> Option<Asset> {
 pub fn download(asset: &Asset, done: &AtomicU64) -> Result<PathBuf, String> {
     let want = asset.sha256.as_deref().ok_or("the release lists no SHA-256 for the setup; not installing")?;
     let dir = std::env::temp_dir().join("TidyFrame-update");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
     let dest = dir.join(&asset.name);
     let part = dir.join(format!("{}.part", asset.name));
     let agent = ureq::AgentBuilder::new().timeout_connect(std::time::Duration::from_secs(15)).timeout_read(std::time::Duration::from_secs(60)).build();
-    let resp = agent.get(&asset.url).set("User-Agent", concat!("TidyFrame/", env!("CARGO_PKG_VERSION"))).call().map_err(|e| e.to_string())?;
+    let resp = agent.get(&asset.url).set("User-Agent", concat!("TidyFrame/", env!("CARGO_PKG_VERSION"))).call().map_err(|e| format!("download: {e}"))?;
     let mut body = resp.into_reader();
-    let mut file = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+    let mut file = std::fs::File::create(&part).map_err(|e| format!("create {}: {e}", part.display()))?;
     let mut hash = sha2::Sha256::new();
     let mut buf = vec![0u8; 1 << 16];
     done.store(0, Ordering::Relaxed);
     loop {
-        let n = body.read(&mut buf).map_err(|e| e.to_string())?;
+        let n = body.read(&mut buf).map_err(|e| format!("download at {} MB: {e}", done.load(Ordering::Relaxed) >> 20))?;
         if n == 0 {
             break;
         }
         hash.update(&buf[..n]);
-        file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+        file.write_all(&buf[..n]).map_err(|e| format!("write {}: {e}", part.display()))?;
         done.fetch_add(n as u64, Ordering::Relaxed);
     }
     drop(file);
@@ -120,19 +120,56 @@ pub fn download(asset: &Asset, done: &AtomicU64) -> Result<PathBuf, String> {
         let _ = std::fs::remove_file(&part);
         return Err(format!("SHA-256 mismatch ({got}); download discarded"));
     }
-    std::fs::rename(&part, &dest).map_err(|e| e.to_string())?;
+    std::fs::rename(&part, &dest).map_err(|e| format!("rename to {}: {e}", dest.display()))?;
     Ok(dest)
 }
 
 /// Starts the checked setup silently for the folder this program runs from. The caller then
 /// quits so the setup can replace the files; the setup starts the new version when it is done.
 pub fn install(setup: &Path) -> Result<(), String> {
-    let mut cmd = std::process::Command::new(setup);
-    cmd.args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"]);
+    let mut args: Vec<String> = ["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"].map(String::from).to_vec();
     if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
-        cmd.arg(format!("/DIR={}", dir.display()));
+        args.push(format!("/DIR={}", dir.display()));
     }
-    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+    // A GUI process has no console handles; give the setup none, so nothing has to be inherited.
+    let spawned = std::process::Command::new(setup)
+        .args(&args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    match spawned {
+        Ok(_) => Ok(()),
+        // Starting a process directly failed on some systems ("os error 50"); the shell is the
+        // second way, the same one a double click on the setup takes.
+        Err(e) => shell_start(setup, &args).map_err(|s| format!("start setup: {e}; via shell: {s}")),
+    }
+}
+
+/// Starts `exe` with `args` through ShellExecute ("open").
+#[cfg(windows)]
+fn shell_start(exe: &Path, args: &[String]) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    let w = |s: &std::ffi::OsStr| s.encode_wide().chain([0]).collect::<Vec<u16>>();
+    let params: String = args.iter().map(|a| if a.contains(' ') { format!("\"{a}\"") } else { a.clone() }).collect::<Vec<_>>().join(" ");
+    let (file, params, verb) = (w(exe.as_os_str()), w(params.as_ref()), w("open".as_ref()));
+    let r = unsafe {
+        windows_sys::Win32::UI::Shell::ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            params.as_ptr(),
+            std::ptr::null(),
+            windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+        )
+    } as isize;
+    // ShellExecute returns a value > 32 on success.
+    if r > 32 { Ok(()) } else { Err(format!("ShellExecute {r}")) }
+}
+
+#[cfg(not(windows))]
+fn shell_start(_exe: &Path, _args: &[String]) -> Result<(), String> {
+    Err("no shell fallback on this system".into())
 }
 
 #[cfg(test)]
