@@ -9,7 +9,7 @@ use image::{DynamicImage, GrayImage};
 use serde::{Deserialize, Serialize};
 
 /// Version of the measurement; a different one in the cache is measured again.
-pub const VERSION: u8 = 1;
+pub const VERSION: u8 = 2;
 /// Long side of the image the measurements are made on.
 pub const SIZE: u32 = 1536;
 /// Tile edge in pixels (at `SIZE`).
@@ -43,7 +43,25 @@ pub struct Quality {
     /// Share of nearly black (< 10) and blown out (≥ 250) pixels.
     pub black: f32,
     pub clipped: f32,
+    /// Distinct colours (5 bits per channel) on a 256 px copy, and the share of the most common
+    /// one: charts, screenshots and documents have few colours and large single-colour areas.
+    #[serde(default)]
+    pub colors: u32,
+    #[serde(default)]
+    pub top_color: f32,
 }
+
+/// A graphic (chart, screenshot, document, drawing) rather than a photo: its white areas do not
+/// count as overexposed.
+pub fn is_graphic(q: &Quality) -> bool {
+    // Measured: charts and screenshots 59–73 colours with 66–82 % in one colour, receipts
+    // 141–173 / 63 %; photos (436 NEF/JPG) at least 208 colours, and those with one dominant
+    // colour (> 40 %) at least 436.
+    q.v >= 2 && q.colors < GRAPHIC_COLORS && q.top_color > 0.4
+}
+
+/// Below this many distinct colours (and with one colour covering > 40 %) an image is a graphic.
+pub const GRAPHIC_COLORS: u32 = 300;
 
 /// Why a photo is unusable. The folder below `_unusable` / `_unbrauchbar` is named after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -180,7 +198,8 @@ pub fn verdict(q: &Quality, s: &CullSettings) -> Option<(Reason, String)> {
     if s.dark && q.p99 < s.dark_p99 {
         return Some((Reason::Underexposed, crate::tr!("selbst die hellsten 1 % nur {:.0} von 255, {:.0} % fast schwarz", "even the brightest 1 % only {:.0} of 255, {:.0} % almost black", q.p99, q.black * 100.0)));
     }
-    if s.bright && q.clipped >= s.bright_share {
+    // Charts, screenshots and documents: their white areas are intended, not blown out.
+    if s.bright && q.clipped >= s.bright_share && !is_graphic(q) {
         return Some((Reason::Overexposed, crate::tr!("{:.0} % der Pixel ausgefressen (≥ 250)", "{:.0} % of the pixels blown out (≥ 250)", q.clipped * 100.0)));
     }
     if q.content < 0.02 && q.sharp < s.soft_sharp {
@@ -219,7 +238,24 @@ pub fn prepare(img: &DynamicImage) -> GrayImage {
 }
 
 pub fn measure(img: &DynamicImage) -> Quality {
-    measure_gray(&prepare(img))
+    let mut q = measure_gray(&prepare(img));
+    let (c, top) = colours(img);
+    q.colors = c;
+    q.top_color = top;
+    q
+}
+
+/// Distinct colours (5 bits per channel) and the share of the most common one, on a 256 px copy.
+fn colours(img: &DynamicImage) -> (u32, f32) {
+    let t = img.thumbnail(256, 256).to_rgb8();
+    let mut bins = vec![0u32; 1 << 15];
+    for p in t.pixels() {
+        bins[((p[0] as usize >> 3) << 10) | ((p[1] as usize >> 3) << 5) | (p[2] as usize >> 3)] += 1;
+    }
+    let n = (t.width() * t.height()).max(1) as f32;
+    let distinct = bins.iter().filter(|&&b| b > 0).count() as u32;
+    let top = bins.iter().copied().max().unwrap_or(0) as f32 / n;
+    (distinct, top)
 }
 
 /// All measurements on a grey image.
@@ -436,5 +472,17 @@ mod tests {
         assert_eq!(b, d);
         let off = CullSettings { blur: false, shake: false, ..d.with_strictness(3) };
         assert!(!off.blur && off.dark && off.min_sharp == c.min_sharp);
+    }
+
+    #[test]
+    fn charts_and_screenshots_are_not_judged() {
+        // White background with a few coloured bars: 70 % blown out, but a graphic.
+        let img = DynamicImage::ImageRgb8(image::RgbImage::from_fn(1200, 800, |x, y| {
+            if (200..1000).contains(&x) && y > 500 && (x / 100) % 2 == 0 { image::Rgb([40, 110, 200]) } else if y == 400 { image::Rgb([0, 0, 0]) } else { image::Rgb([255, 255, 255]) }
+        }));
+        let q = measure(&img);
+        assert!(q.clipped > 0.5, "{}", q.clipped);
+        assert!(is_graphic(&q), "colors {} top {}", q.colors, q.top_color);
+        assert_eq!(verdict(&q, &CullSettings::default()), None);
     }
 }

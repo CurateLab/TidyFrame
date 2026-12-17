@@ -532,7 +532,10 @@ fn timeline(ui: &mut egui::Ui, step: Step, frac: f32, by_class: bool, cull: bool
         };
         painter.circle_filled(egui::pos2(x, y), 7.0, fill);
         if done {
-            painter.text(egui::pos2(x, y), egui::Align2::CENTER_CENTER, "✓", egui::FontId::proportional(10.0), Color32::from_rgb(8, 30, 26));
+            // Painted tick (the default font has no ✓ glyph).
+            let c = Color32::from_rgb(8, 30, 26);
+            painter.line_segment([egui::pos2(x - 3.5, y + 0.2), egui::pos2(x - 1.0, y + 2.8)], Stroke::new(1.6_f32, c));
+            painter.line_segment([egui::pos2(x - 1.0, y + 2.8), egui::pos2(x + 3.8, y - 2.8)], Stroke::new(1.6_f32, c));
         }
         painter.text(egui::pos2(x, y + 14.0), egui::Align2::CENTER_TOP, *name, egui::FontId::proportional(12.0), text);
     }
@@ -1056,7 +1059,7 @@ impl App {
             }
             ui.add_space(4.0);
             if ui
-                .horizontal(|ui| theme::action_button(ui, !self.running, false, tr(l, "↺ Standardwerte", "↺ Reset to defaults")))
+                .horizontal(|ui| theme::action_button(ui, !self.running, false, tr(l, "Standardwerte", "Reset to defaults")))
                 .inner
                 .on_hover_text(tr(l, "Setzt Ähnlichkeit, Gruppen, Analysetiefe und die CPU-/RAM-/GPU-Grenzen auf die Standardwerte zurück.", "Sets similarity, groups, analysis depth and the CPU/RAM/GPU limits back to their defaults."))
                 .clicked()
@@ -1567,7 +1570,7 @@ pub fn run(folder: Option<PathBuf>, autostart: bool, by_class: bool, cull: bool,
             .with_icon(window_icon()),
         ..Default::default()
     };
-    eframe::run_native(concat!("TidyFrame ", env!("CARGO_PKG_VERSION")), opts, Box::new(move |cc| { crate::theme::apply(&cc.egui_ctx); Ok(Box::new({ let mut a = App::new(folder.clone()); a.autostart = autostart; a.by_class |= by_class; a.cull |= cull; a.lang = lang; a })) }))
+    eframe::run_native(concat!("TidyFrame ", env!("CARGO_PKG_VERSION")), opts, Box::new(move |cc| { crate::theme::apply(&cc.egui_ctx); Ok(Box::new({ let mut a = App::new(folder.clone()); a.autostart = autostart; a.by_class |= by_class; if autostart { a.cull = cull } else { a.cull |= cull }; a.lang = lang; a })) }))
 }
 
 /// Window and taskbar icon (the same file that is embedded into the EXE).

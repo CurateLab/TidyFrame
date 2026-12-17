@@ -9,7 +9,7 @@ fn main() {
     let out = a.get(2).map(std::path::PathBuf::from);
     let files = tidyframe::scan::scan(&root);
     let s = quality::CullSettings::default();
-    println!("file,sharp,sharp_all,edge,motion,dir,content,mean,std,p01,p99,black,clipped,verdict,ms");
+    println!("file,sharp,sharp_all,edge,motion,dir,content,mean,std,p01,p99,black,clipped,colors,top,verdict,ms");
     use rayon::prelude::*;
     let rows: Vec<String> = files
         .par_iter()
@@ -23,9 +23,9 @@ fn main() {
             }
             let v = quality::verdict(&q, &s).map(|v| format!("{:?}", v.0)).unwrap_or_default();
             format!(
-                "{},{:.2},{:.2},{:.3},{:.3},{},{:.3},{:.1},{:.1},{},{},{:.3},{:.3},{},{}",
+                "{},{:.2},{:.2},{:.3},{:.3},{},{:.3},{:.1},{:.1},{},{},{:.3},{:.3},{},{:.3},{},{}",
                 f.path.strip_prefix(&root).unwrap_or(&f.path).display(),
-                q.sharp, q.sharp_all, q.edge, q.motion, q.motion_dir, q.content, q.mean, q.std, q.p01, q.p99, q.black, q.clipped, v,
+                q.sharp, q.sharp_all, q.edge, q.motion, q.motion_dir, q.content, q.mean, q.std, q.p01, q.p99, q.black, q.clipped, q.colors, q.top_color, v,
                 t.elapsed().as_millis()
             )
         })
