@@ -336,7 +336,6 @@ impl Review {
         let n = vis.len() as isize;
         let mut step: Option<isize> = None;
         let mut mark: Option<bool> = None;
-        let mut toggle = false;
         ctx.input_mut(|i| {
             let m = egui::Modifiers::NONE;
             if i.consume_key(m, Key::ArrowRight) {
@@ -369,9 +368,6 @@ impl Review {
             if i.consume_key(m, Key::N) {
                 mark = Some(false);
             }
-            if i.consume_key(m, Key::Space) {
-                toggle = true;
-            }
             if i.consume_key(m, Key::H) {
                 self.ev = (self.ev + 0.5).min(4.0);
             }
@@ -379,9 +375,6 @@ impl Review {
                 self.ev = (self.ev - 0.5).max(-4.0);
             }
         });
-        if toggle {
-            self.set(self.sel, !self.keep[self.sel]);
-        }
         if let Some(k) = mark {
             self.set(self.sel, k);
             // On to the next photo (within the filter the marked one may disappear).
@@ -402,6 +395,18 @@ impl Review {
         let tr = |de: &'static str, en: &'static str| if l == Lang::En { en } else { de };
         let ctx = ui.ctx().clone();
         self.receive(&ctx);
+        // Space always toggles the photo: take it before any widget sees it (a button clicked
+        // earlier keeps the keyboard focus and would otherwise be pressed by Space).
+        if !ctx.wants_keyboard_input() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Space)) {
+            ctx.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
+            if self.sel < self.keep.len() {
+                self.set(self.sel, !self.keep[self.sel]);
+            }
+        }
         let mut action = Action::None;
         let (kept, out) = self.counts();
 
