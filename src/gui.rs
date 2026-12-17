@@ -74,6 +74,16 @@ impl App {
         }
     }
 
+    /// Selects a folder without starting anything: the analysis runs only on "Analyze",
+    /// so "Move all to root" can be used on its own.
+    fn set_folder(&mut self, p: PathBuf) {
+        self.folder = Some(p);
+        self.report = None;
+        self.flat_plan = None;
+        self.message.clear();
+        self.message_ok = false;
+    }
+
     fn start(&mut self) {
         let Some(root) = self.folder.clone() else { return };
         let mut cfg = Config::new(root);
@@ -345,8 +355,9 @@ impl eframe::App for App {
             self.start();
         }
         if let Some(f) = ctx.input(|i| i.raw.dropped_files.first().and_then(|d| d.path.clone())) {
-            self.folder = Some(if f.is_dir() { f } else { f.parent().map(|p| p.to_path_buf()).unwrap_or(f) });
-            self.autostart = !self.running;
+            if !self.running {
+                self.set_folder(if f.is_dir() { f } else { f.parent().map(|p| p.to_path_buf()).unwrap_or(f) });
+            }
         }
         if let Some(r) = self.result.lock().unwrap().take() {
             self.running = false;
@@ -481,8 +492,7 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 if ui.add_enabled(!self.running, egui::Button::new(tr(l, "Ordner wählen …", "Choose folder …"))).clicked() {
                     if let Some(p) = rfd::FileDialog::new().pick_folder() {
-                        self.folder = Some(p);
-                        self.autostart = true;
+                        self.set_folder(p);
                     }
                 }
                 if ui.add_enabled(!self.running && self.folder.is_some(), egui::Button::new(tr(l, "Letzten Lauf rückgängig", "Undo last run"))).clicked() {
@@ -494,7 +504,7 @@ impl App {
                     };
                     self.report = None;
                 }
-                if ui.add_enabled(!self.running && self.folder.is_some(), egui::Button::new(tr(l, "Alles in den Ordner zurückholen …", "Move everything back up …")))
+                if ui.add_enabled(!self.running && self.folder.is_some(), egui::Button::new(tr(l, "Alles in Root verschieben …", "Move all to root …")))
                     .on_hover_text(tr(l, "Holt alle Fotos und Videos aus allen Unterordnern (auch motive/…, aehnlich_pruefen, eigene Ordner) direkt in diesen Ordner und entfernt danach leere Unterordner. Andere Dateien und versteckte Ordner bleiben. So kann neu sortiert werden. Rückgängig möglich.", "Moves every photo and video from all subfolders (also subjects/…, similar_to_review, your own folders) directly into this folder, then removes empty subfolders (other files and hidden folders stay), so you can sort again from scratch. Can be undone."))
                     .clicked()
                 {
@@ -778,7 +788,7 @@ impl App {
             self.gallery(ui);
         } else if !self.running {
             theme::card(ui, tr(l, "Ergebnis", "Result"), |ui| {
-                ui.label(egui::RichText::new(tr(l, "Wähle einen Ordner (oder ziehe ihn ins Fenster): Die Analyse startet sofort und verändert nichts.", "Choose a folder (or drop it into the window): the analysis starts at once and changes nothing.")).color(theme::MUTED));
+                ui.label(egui::RichText::new(tr(l, "Wähle einen Ordner (oder ziehe ihn ins Fenster). Dann „Analysieren“ (verändert nichts) und „Sortieren“ – oder „Alles in Root verschieben …“.", "Choose a folder (or drop it into the window). Then “Analyze” (changes nothing) and “Sort” – or “Move all to root …”.")).color(theme::MUTED));
             });
         }
         if let (Some(b), Some(root)) = (open_bucket, self.folder.clone()) {

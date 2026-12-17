@@ -15,7 +15,7 @@ Status: ✅ available (v0.2) · 🔜 planned v0.3 · 💡 idea
 | Similar images (perceptual hash, adjustable threshold) | ✅ | |
 | Detect broken files | ✅ | |
 | Dry run, journal, undo | ✅ | |
-| Move everything back up (flatten subfolders, remove empty ones) | ✅ | 0.2.2 |
+| Move all to root (flatten subfolders, remove empty ones) | ✅ | 0.2.2 |
 | Hash cache, resumable | ✅ | `.tidyframe/` in the target folder |
 | English/German (UI and folder names) | ✅ | |
 | Subjects: people, animals, vehicles, food (YOLOX-S via ONNX Runtime) | ✅ | `--by-class` / GUI switch; the model ships with the installer, not in the repo |

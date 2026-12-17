@@ -10,7 +10,7 @@ Status: v0.2.0 (Windows x64). This document lists what to do and what to check t
 ## Test procedure (only with copies, never with the originals or the iPhone backup)
 
 1. **Copy** a folder with a few thousand photos.
-2. Start `tidyframe.exe` and drag the copy onto the window: the analysis starts at once and changes nothing.
+2. Start `tidyframe.exe` and drag the copy onto the window, then click “Analyze”: it changes nothing.
 3. Look at the result (tiles, preview, log). “Sort” moves files into `_duplicates_2_delete`, `similar_to_review`, `errors`. “Undo last run” brings everything back.
 4. Console: `tidyframe.exe <folder> --verbose` shows the same load display.
 
