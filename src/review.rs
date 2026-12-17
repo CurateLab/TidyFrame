@@ -1,13 +1,14 @@
 //! Culling review: every judged photo as a tile on the left, the chosen one large on the right.
 //! Each photo is marked ✓ (keep → `selected`) or ✗ (sort out → `rejected/<reason>`); TidyFrame's
 //! measurement sets the first mark, the user decides. Keys: arrows / Page / Home / End move,
-//! J or Y = keep, N = sort out (both go on to the next photo), Space toggles.
+//! J or Y = keep, N = sort out (both go on to the next photo), Space toggles; H / D brighten or
+//! darken the large view (display only, the files stay as they are).
 //! Images are decoded on background threads, so moving through the photos stays fluid.
 use crate::config::{Bucket, Lang};
 use crate::hashing;
 use crate::pipeline::ReviewItem;
 use crate::plan::PlannedMove;
-use crate::quality::Reason;
+use crate::quality::{self, CullSettings, Reason};
 use crate::theme;
 use eframe::egui::{self, Color32, Key, Stroke, Vec2};
 use std::collections::{HashMap, HashSet};
@@ -135,6 +136,13 @@ pub struct Review {
     pub items: Vec<ReviewItem>,
     /// true = keep (✓), false = sort out (✗).
     pub keep: Vec<bool>,
+    /// Marked by the user: thresholds no longer change these.
+    manual: Vec<bool>,
+    /// Thresholds the marks come from; the sliders change them and judge again at once.
+    pub settings: CullSettings,
+    /// The user moved a slider (the window then uses these thresholds for the next analysis).
+    pub tuned: bool,
+    show_tune: bool,
     sel: usize,
     filter: Filter,
     /// Scroll so the selection is visible (after a key press).
@@ -143,8 +151,14 @@ pub struct Review {
     view_h: f32,
     small: HashMap<PathBuf, Option<egui::TextureHandle>>,
     big: HashMap<PathBuf, egui::TextureHandle>,
-    /// Full-resolution texture of the chosen photo (only while zoomed in).
-    full: Option<(PathBuf, egui::TextureHandle)>,
+    /// Pixels of the large views, to show them brighter or darker.
+    big_src: HashMap<PathBuf, Arc<egui::ColorImage>>,
+    /// Full-resolution texture (and pixels) of the chosen photo (only while zoomed in).
+    full: Option<(PathBuf, egui::TextureHandle, Arc<egui::ColorImage>)>,
+    /// Display exposure in stops (0 = as shot); only the view, never the file.
+    ev: f32,
+    /// Texture with `ev` applied: (photo, full resolution?, ev, texture).
+    exposed: Option<(PathBuf, bool, f32, egui::TextureHandle)>,
     /// Zoom of the large view (1 = fit) and shift of the photo, for the photo `zoom_for`.
     zoom: f32,
     pan: Vec2,
@@ -153,10 +167,101 @@ pub struct Review {
 }
 
 impl Review {
-    pub fn new(ctx: &egui::Context, items: Vec<ReviewItem>) -> Self {
+    pub fn new(ctx: &egui::Context, items: Vec<ReviewItem>, settings: CullSettings) -> Self {
         let keep = items.iter().map(|i| i.reason.is_none()).collect();
+        let manual = vec![false; items.len()];
         let threads = (std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4) / 2).clamp(2, 4);
-        Review { items, keep, sel: 0, filter: Filter::All, follow: true, scroll_y: 0.0, view_h: 0.0, small: HashMap::new(), big: HashMap::new(), full: None, zoom: 1.0, pan: Vec2::ZERO, zoom_for: usize::MAX, loader: Loader::new(ctx.clone(), threads) }
+        Review { items, keep, manual, settings, tuned: false, show_tune: false, sel: 0, filter: Filter::All, follow: true, scroll_y: 0.0, view_h: 0.0, small: HashMap::new(), big: HashMap::new(), big_src: HashMap::new(), full: None, ev: 0.0, exposed: None, zoom: 1.0, pan: Vec2::ZERO, zoom_for: usize::MAX, loader: Loader::new(ctx.clone(), threads) }
+    }
+
+    /// The user's own mark: thresholds no longer change it.
+    fn set(&mut self, i: usize, keep: bool) {
+        self.keep[i] = keep;
+        self.manual[i] = true;
+    }
+
+    /// Judges every photo again with `self.settings` (measurements are kept, so this is instant).
+    /// Photos the user marked by hand keep their mark.
+    pub fn reapply(&mut self) {
+        for (i, it) in self.items.iter_mut().enumerate() {
+            let Some(q) = it.quality else { continue };
+            let v = quality::verdict(&q, &self.settings);
+            it.reason = v.as_ref().map(|v| v.0);
+            it.detail = match v {
+                Some((_, why)) => why,
+                None => quality::values(&q),
+            };
+            if !self.manual[i] {
+                self.keep[i] = it.reason.is_none();
+            }
+        }
+    }
+
+    /// Slider panel: criteria and thresholds; every change judges again at once.
+    fn tune(&mut self, ui: &mut egui::Ui, l: Lang) {
+        let tr = |de: &'static str, en: &'static str| if l == Lang::En { en } else { de };
+        let q = self.items.get(self.sel).and_then(|it| it.quality);
+        let before = self.settings;
+        egui::Frame::new().fill(theme::CARD).stroke(Stroke::new(1.0_f32, theme::BORDER)).corner_radius(10.0).inner_margin(12.0).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new(tr("WAS ZÄHLT ALS UNBRAUCHBAR?", "WHAT COUNTS AS UNUSABLE?")).small().strong().color(theme::MUTED));
+                for (lv, name) in [(1u8, tr("locker", "loose")), (2, tr("normal", "normal")), (3, tr("streng", "strict"))] {
+                    if ui.button(name).on_hover_text(tr("Alle Schwellen auf diese Strenge setzen", "Set every threshold to this strictness")).clicked() {
+                        self.settings = self.settings.with_strictness(lv);
+                    }
+                }
+                if self.manual.iter().any(|m| *m) && ui.button(tr("Handmarkierungen aufheben", "Clear manual marks")).on_hover_text(tr("Alle Bilder wieder nur nach den Schwellen markieren", "Mark every photo by the thresholds again")).clicked() {
+                    self.manual.iter_mut().for_each(|m| *m = false);
+                    self.reapply();
+                }
+            });
+            let s = &mut self.settings;
+            let this = |v: Option<String>| v.map(|v| format!("{}: {v}", tr("dieses Bild", "this photo"))).unwrap_or_default();
+            egui::Grid::new("tune").num_columns(3).spacing([12.0, 6.0]).show(ui, |ui| {
+                ui.checkbox(&mut s.blur, tr("Unscharf", "Blurred"));
+                let mut sharp = s.min_sharp;
+                ui.add(egui::Slider::new(&mut sharp, 2.0..=30.0).step_by(0.5).text(tr("Schärfe unter", "sharpness below")))
+                    .on_hover_text(tr("Schärfe der schärfsten Bildstelle. Höher = strenger. Bilder mit weichen Kanten zählen bis zum 1,6-fachen.", "Sharpness of the sharpest region. Higher = stricter. Photos with soft edges count up to 1.6 times this."));
+                if sharp != s.min_sharp {
+                    s.soft_sharp = sharp * 1.6;
+                    s.min_sharp = sharp;
+                }
+                ui.label(egui::RichText::new(this(q.map(|q| format!("{:.1}", q.sharp)))).small().color(theme::MUTED));
+                ui.end_row();
+                ui.label("");
+                ui.add(egui::Slider::new(&mut s.min_edge, 0.5..=1.4).step_by(0.01).text(tr("Kanten weicher als", "edges softer than")))
+                    .on_hover_text(tr("Kantensteilheit an der schärfsten Stelle (≈ 1 / Kantenbreite). Höher = strenger.", "Edge steepness in the sharpest region (≈ 1 / edge width). Higher = stricter."));
+                ui.label(egui::RichText::new(this(q.map(|q| format!("{:.2}", q.edge)))).small().color(theme::MUTED));
+                ui.end_row();
+                ui.checkbox(&mut s.shake, tr("Verwackelt", "Shaken"));
+                ui.add(egui::Slider::new(&mut s.shake_balance, 0.3..=0.95).step_by(0.01).text(tr("Balance unter", "balance below")))
+                    .on_hover_text(tr("Weichste ÷ steilste Richtung. Kleiner = in eine Richtung verschmiert. Höher = mehr unscharfe Bilder gelten als verwackelt.", "Softest ÷ steepest direction. Small = smeared in one direction. Higher = more blurred photos count as shaken."));
+                ui.label(egui::RichText::new(this(q.map(|q| format!("{:.2}", q.motion)))).small().color(theme::MUTED));
+                ui.end_row();
+                ui.checkbox(&mut s.dark, tr("Zu dunkel", "Too dark"));
+                ui.add(egui::Slider::new(&mut s.dark_p99, 5.0..=150.0).step_by(1.0).text(tr("hellste 1 % unter", "brightest 1 % below")))
+                    .on_hover_text(tr("Selbst die hellsten Stellen bleiben unter diesem Wert (0–255). Höher = strenger.", "Even the brightest parts stay below this (0–255). Higher = stricter."));
+                ui.label(egui::RichText::new(this(q.map(|q| format!("{:.0}", q.p99)))).small().color(theme::MUTED));
+                ui.end_row();
+                ui.checkbox(&mut s.bright, tr("Zu hell", "Too bright"));
+                let mut pct = s.bright_share * 100.0;
+                ui.add(egui::Slider::new(&mut pct, 5.0..=100.0).step_by(1.0).suffix(" %").text(tr("ausgefressen ab", "blown out from")))
+                    .on_hover_text(tr("Anteil der Pixel mit 250 oder mehr. Kleiner = strenger.", "Share of pixels at 250 or more. Smaller = stricter."));
+                s.bright_share = pct / 100.0;
+                ui.label(egui::RichText::new(this(q.map(|q| format!("{:.1} %", q.clipped * 100.0)))).small().color(theme::MUTED));
+                ui.end_row();
+                ui.checkbox(&mut s.misfire, tr("Fehlauslösung", "Misfire"));
+                ui.add(egui::Slider::new(&mut s.flat_std, 1.0..=25.0).step_by(0.5).text(tr("Streuung unter", "spread below")))
+                    .on_hover_text(tr("Wie stark die Helligkeit im Bild schwankt. Fast einfarbige Bilder liegen darunter. Höher = strenger.", "How much the brightness varies. Nearly single-coloured photos are below. Higher = stricter."));
+                ui.label(egui::RichText::new(this(q.map(|q| format!("{:.1}", q.std)))).small().color(theme::MUTED));
+                ui.end_row();
+            });
+            ui.label(egui::RichText::new(tr("Änderungen wirken sofort. Von Hand markierte Bilder (J/Y/N, Klick) behalten deine Wahl. Die Schwellen gelten auch für die nächste Analyse.", "Changes apply at once. Photos you marked by hand (J/Y/N, click) keep your choice. The thresholds also apply to the next analysis.")).small().color(theme::MUTED));
+        });
+        if self.settings != before {
+            self.tuned = true;
+            self.reapply();
+        }
     }
 
     /// (kept, sorted out)
@@ -206,14 +311,16 @@ impl Review {
 
     fn receive(&mut self, ctx: &egui::Context) {
         for (p, kind, img) in self.loader.take() {
+            let src = if kind > 0 { img.clone().map(Arc::new) } else { None };
             let tex = img.map(|c| ctx.load_texture(format!("{kind}:{}", p.display()), c, egui::TextureOptions::LINEAR));
             if kind == 2 {
-                if let Some(t) = tex.filter(|_| self.items.get(self.sel).is_some_and(|it| it.path == p)) {
-                    self.full = Some((p, t));
+                if let (Some(t), Some(c)) = (tex.filter(|_| self.items.get(self.sel).is_some_and(|it| it.path == p)), src) {
+                    self.full = Some((p, t, c));
                 }
             } else if kind == 1 {
-                if let Some(t) = tex {
-                    self.big.insert(p, t);
+                if let (Some(t), Some(c)) = (tex, src) {
+                    self.big.insert(p.clone(), t);
+                    self.big_src.insert(p, c);
                 }
             } else {
                 self.small.insert(p, tex);
@@ -265,12 +372,18 @@ impl Review {
             if i.consume_key(m, Key::Space) {
                 toggle = true;
             }
+            if i.consume_key(m, Key::H) {
+                self.ev = (self.ev + 0.5).min(4.0);
+            }
+            if i.consume_key(m, Key::D) {
+                self.ev = (self.ev - 0.5).max(-4.0);
+            }
         });
         if toggle {
-            self.keep[self.sel] = !self.keep[self.sel];
+            self.set(self.sel, !self.keep[self.sel]);
         }
         if let Some(k) = mark {
-            self.keep[self.sel] = k;
+            self.set(self.sel, k);
             // On to the next photo (within the filter the marked one may disappear).
             let next = vis.get((pos + 1) as usize).copied();
             if let Some(nx) = next {
@@ -302,7 +415,8 @@ impl Review {
             ui.selectable_value(&mut self.filter, Filter::Rejected, format!("{} ({out})", tr("Nur aussortierte", "Only sorted out")));
             ui.selectable_value(&mut self.filter, Filter::Kept, format!("{} ({kept})", tr("Nur behaltene", "Only kept")));
             ui.separator();
-            ui.label(egui::RichText::new(tr("Pfeiltasten blättern · J/Y = behalten · N = aussortieren · Leertaste = umschalten · Strg+Mausrad = Zoom, ziehen = verschieben", "Arrow keys move · J/Y = keep · N = sort out · Space = toggle · Ctrl+wheel = zoom, drag = move")).small().color(theme::MUTED));
+            ui.toggle_value(&mut self.show_tune, tr("Schwellen einstellen …", "Adjust thresholds …"));
+            ui.label(egui::RichText::new(tr("Pfeiltasten blättern · J/Y = behalten · N = aussortieren · Leertaste = umschalten · Strg+Mausrad = Zoom, ziehen = verschieben · H/D = Ansicht heller/dunkler", "Arrow keys move · J/Y = keep · N = sort out · Space = toggle · Ctrl+wheel = zoom, drag = move · H/D = view brighter/darker")).small().color(theme::MUTED));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let label = format!("{} ({kept} → {}, {out} → {})", tr("Prüfung abschließen", "Finish review"), Bucket::Selected.dir(l), Bucket::Rejected.dir(l));
                 if theme::primary_button(ui, true, &label)
@@ -317,6 +431,10 @@ impl Review {
             });
         });
         ui.add_space(6.0);
+        if self.show_tune {
+            self.tune(ui, l);
+            ui.add_space(6.0);
+        }
 
         let vis = self.visible();
         if !vis.contains(&self.sel) {
@@ -402,14 +520,15 @@ impl Review {
         let sub = if keep { String::new() } else { it.reason.unwrap_or(Reason::Manual).label() };
         let _ = l;
         p.text(egui::pos2(rect.center().x, rect.bottom() - 9.0), egui::Align2::CENTER_CENTER, sub, egui::FontId::proportional(11.0), RED);
+        let detail = it.detail.clone();
         if resp.clicked() {
             let on_badge = resp.interact_pointer_pos().map(|q| q.distance(badge_c) <= 14.0).unwrap_or(false);
             if on_badge {
-                self.keep[i] = !keep;
+                self.set(i, !keep);
             }
             self.sel = i;
         }
-        resp.on_hover_text(&it.detail);
+        resp.on_hover_text(detail);
     }
 
     fn large(&mut self, ui: &mut egui::Ui, vis: &[usize], l: Lang) {
@@ -434,6 +553,7 @@ impl Review {
         }
         let keep_paths: HashSet<PathBuf> = near.iter().map(|&k| self.items[k].path.clone()).collect();
         self.big.retain(|p, _| keep_paths.contains(p));
+        self.big_src.retain(|p, _| keep_paths.contains(p));
 
         if self.zoom_for != i {
             self.zoom_for = i;
@@ -447,8 +567,24 @@ impl Review {
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 6.0, Color32::from_rgb(16, 18, 22));
         let path = self.items[i].path.clone();
-        let full = self.full.as_ref().filter(|(fp, _)| *fp == path).map(|(_, t)| t.clone());
-        let tex = full.clone().filter(|_| self.zoom > 1.2).or_else(|| self.big.get(&path).cloned()).or_else(|| self.small.get(&path).cloned().flatten());
+        let full = self.full.as_ref().filter(|(fp, _, _)| *fp == path).map(|(_, t, _)| t.clone());
+        let use_full = full.is_some() && self.zoom > 1.2;
+        let mut tex = full.clone().filter(|_| use_full).or_else(|| self.big.get(&path).cloned()).or_else(|| self.small.get(&path).cloned().flatten());
+        // Brighter / darker view: a copy of the pixels with the exposure applied (cached per photo and value).
+        if self.ev.abs() > 0.01 {
+            let src = if use_full { self.full.as_ref().map(|f| f.2.clone()) } else { self.big_src.get(&path).cloned() };
+            if let Some(src) = src {
+                let hit = self.exposed.as_ref().filter(|(ep, ef, ev, _)| *ep == path && *ef == use_full && (*ev - self.ev).abs() < 1e-3).map(|e| e.3.clone());
+                let t = hit.unwrap_or_else(|| {
+                    let t = ui.ctx().load_texture("exposed", expose(&src, self.ev), egui::TextureOptions::LINEAR);
+                    self.exposed = Some((path.clone(), use_full, self.ev, t.clone()));
+                    t
+                });
+                tex = Some(t);
+            }
+        } else {
+            self.exposed = None;
+        }
         let area = rect.shrink(8.0);
         let mut img_rect = area;
         match tex {
@@ -507,6 +643,13 @@ impl Review {
                     p.rect_filled(egui::Rect::from_min_size(pos - Vec2::new(6.0, g.size().y + 4.0), g.size() + Vec2::new(12.0, 8.0)), 6.0, Color32::from_black_alpha(160));
                     p.galley(pos - Vec2::new(0.0, g.size().y), g, Color32::WHITE);
                 }
+                if self.ev.abs() > 0.01 {
+                    let txt = format!("{:+.1} EV  ({})", self.ev, tr("nur Ansicht", "view only"));
+                    let g = p.layout_no_wrap(txt, egui::FontId::proportional(13.0), Color32::WHITE);
+                    let pos = egui::pos2(area.left() + 10.0, area.top() + 10.0);
+                    p.rect_filled(egui::Rect::from_min_size(pos - Vec2::splat(4.0), g.size() + Vec2::new(12.0, 8.0)), 6.0, Color32::from_black_alpha(160));
+                    p.galley(pos + Vec2::new(2.0, 0.0), g, Color32::WHITE);
+                }
                 if resp.hovered() {
                     ui.ctx().set_cursor_icon(if z > 1.0 { egui::CursorIcon::Grab } else { egui::CursorIcon::ZoomIn });
                 }
@@ -526,7 +669,7 @@ impl Review {
         p.circle_filled(c, r + 3.0, Color32::from_black_alpha(110));
         badge(&p, c, r, keep, true);
         if mresp.clicked() {
-            self.keep[i] = !keep;
+            self.set(i, !keep);
         }
         // Info line below.
         let it = &self.items[i];
@@ -543,8 +686,38 @@ impl Review {
                 ui.label(egui::RichText::new(format!("({}: {})", tr("Messung meinte", "measurement said"), it.reason.unwrap().label())).color(theme::MUTED));
             }
         });
-        ui.label(egui::RichText::new(&it.detail).small().color(theme::MUTED));
+        let detail = it.detail.clone();
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(tr("Ansicht heller/dunkler", "View brighter/darker")).small().color(theme::MUTED))
+                .on_hover_text(tr("Nur die Anzeige, die Datei bleibt unverändert. Tasten: H = heller, D = dunkler. Hilft bei gewollt dunklen oder hellen Bildern: Details in Schatten und Lichtern prüfen.", "Only the view, the file stays unchanged. Keys: H = brighter, D = darker. Helps with deliberately dark or bright photos: check detail in shadows and highlights."));
+            ui.add(egui::Slider::new(&mut self.ev, -4.0..=4.0).step_by(0.1).suffix(" EV"));
+            if self.ev.abs() > 0.01 && ui.small_button(tr("zurücksetzen", "reset")).clicked() {
+                self.ev = 0.0;
+            }
+            ui.label(egui::RichText::new(detail).small().color(theme::MUTED));
+        });
     }
+}
+
+/// Copy of `src` with the exposure changed by `ev` stops (in linear light, so it looks like the
+/// camera's exposure correction). Display only.
+fn expose(src: &egui::ColorImage, ev: f32) -> egui::ColorImage {
+    use rayon::prelude::*;
+    let gain = 2f32.powf(ev);
+    let lut: Vec<u8> = (0..256)
+        .map(|v| {
+            let c = v as f32 / 255.0;
+            let lin = if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+            let l = (lin * gain).min(1.0);
+            let out = if l <= 0.003_130_8 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 };
+            (out * 255.0).round().clamp(0.0, 255.0) as u8
+        })
+        .collect();
+    let mut img = src.clone();
+    img.pixels.par_iter_mut().for_each(|p| {
+        *p = Color32::from_rgb(lut[p.r() as usize], lut[p.g() as usize], lut[p.b() as usize]);
+    });
+    img
 }
 
 /// Round mark: green with a tick or red with a cross; `filled` = chosen, otherwise only a ring.
@@ -572,13 +745,13 @@ mod tests {
     use super::*;
 
     fn item(n: &str, r: Option<Reason>) -> ReviewItem {
-        ReviewItem { path: PathBuf::from(n), reason: r, detail: String::new(), thumb: PathBuf::from("none.jpg") }
+        ReviewItem { path: PathBuf::from(n), reason: r, detail: String::new(), thumb: PathBuf::from("none.jpg"), quality: None }
     }
 
     #[test]
     fn marks_become_moves() {
         let ctx = egui::Context::default();
-        let mut rv = Review::new(&ctx, vec![item("a.NEF", None), item("b.NEF", Some(Reason::Blurred)), item("c.NEF", None)]);
+        let mut rv = Review::new(&ctx, vec![item("a.NEF", None), item("b.NEF", Some(Reason::Blurred)), item("c.NEF", None)], CullSettings::default());
         assert_eq!(rv.counts(), (2, 1));
         rv.keep[2] = false; // the user rejects c by hand
         rv.keep[1] = true; // and keeps b although it measured blurred
@@ -588,5 +761,35 @@ mod tests {
         assert_eq!((m[2].bucket, m[2].group.as_deref()), (Bucket::Rejected, Some("manuell")));
         rv.keep[1] = false;
         assert_eq!(rv.moves(Lang::En)[1].group.as_deref(), Some("blurred"));
+    }
+
+    #[test]
+    fn sliders_judge_again_but_keep_manual_marks() {
+        let ctx = egui::Context::default();
+        let q = |sharp: f32| quality::Quality { v: quality::VERSION, sharp, sharp_all: sharp, edge: 1.5, motion: 0.8, content: 0.8, mean: 120.0, std: 50.0, p01: 5.0, p99: 240.0, ..Default::default() };
+        let mk = |n: &str, s: f32| ReviewItem { quality: Some(q(s)), ..item(n, None) };
+        let mut rv = Review::new(&ctx, vec![mk("soft.NEF", 8.0), mk("ok.NEF", 14.0), mk("sharp.NEF", 40.0)], CullSettings::default());
+        rv.reapply();
+        assert_eq!(rv.keep, [false, true, true]);
+        rv.set(0, true); // the user keeps the soft one
+        rv.settings.min_sharp = 20.0; // stricter
+        rv.reapply();
+        assert_eq!(rv.keep, [true, false, true], "manual mark stays, ok.NEF is now too soft");
+        assert_eq!(rv.items[1].reason, Some(Reason::Blurred));
+        rv.settings.blur = false;
+        rv.settings.shake = false;
+        rv.reapply();
+        assert_eq!(rv.keep, [true, true, true]);
+    }
+
+    #[test]
+    fn exposure_brightens_and_darkens_but_keeps_black() {
+        let src = egui::ColorImage::from_rgb([2, 1], &[0, 0, 0, 60, 120, 200]);
+        let up = expose(&src, 1.0);
+        let down = expose(&src, -1.0);
+        assert_eq!(up.pixels[0], Color32::BLACK);
+        assert!(up.pixels[1].r() > 60 && up.pixels[1].g() > 120 && up.pixels[1].b() > 200);
+        assert!(down.pixels[1].r() < 60 && down.pixels[1].b() < 200);
+        assert_eq!(expose(&src, 0.0).pixels, src.pixels);
     }
 }

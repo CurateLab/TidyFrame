@@ -163,6 +163,15 @@ impl CullSettings {
     }
 }
 
+/// All measured values as one line (log, review).
+pub fn values(q: &Quality) -> String {
+    crate::tr!(
+        "Schärfe {:.1}, Kanten {:.2}, Balance {:.2}, Helligkeit Ø {:.0} (1 %: {:.0}, 99 %: {:.0}), ausgefressen {:.1} %",
+        "sharpness {:.1}, edges {:.2}, balance {:.2}, brightness mean {:.0} (1 %: {:.0}, 99 %: {:.0}), blown out {:.1} %",
+        q.sharp, q.edge, q.motion, q.mean, q.p01, q.p99, q.clipped * 100.0
+    )
+}
+
 /// Verdict with the measured value as text for the log, or `None` = usable.
 pub fn verdict(q: &Quality, s: &CullSettings) -> Option<(Reason, String)> {
     if s.misfire && (q.std < s.flat_std || q.p99 < 12.0) {

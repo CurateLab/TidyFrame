@@ -61,6 +61,8 @@ pub struct App {
     cull: bool,
     cull_settings: crate::quality::CullSettings,
     cull_level: u8,
+    /// Thresholds set with the sliders in the review; used instead of the strictness level.
+    cull_custom: Option<crate::quality::CullSettings>,
     /// Look for similar images.
     similar_on: bool,
     /// The "what should be judged?" dialog before an analysis.
@@ -113,6 +115,7 @@ impl App {
             cull: true,
             cull_settings: Default::default(),
             cull_level: 2,
+            cull_custom: None,
             similar_on: true,
             criteria_open: false,
             review: None,
@@ -142,7 +145,7 @@ impl App {
         cfg.detail = self.detail;
         cfg.similar = self.similar_on;
         cfg.cull = self.cull && self.cull_settings.any();
-        cfg.cull_settings = self.cull_settings.with_strictness(self.cull_level);
+        cfg.cull_settings = self.effective_cull();
         // Sorting after an analysis: move exactly its plan, with the groups the user accepted under
         // their names, instead of analysing again. The timeline then only runs the last stage.
         let plan = if self.dry_run { None } else { self.report.as_ref().filter(|r| r.dry_run && self.folder.is_some()).map(|rep| self.chosen_plan(rep)) };
@@ -202,6 +205,16 @@ impl App {
         (moves, rep.scanned, groups)
     }
 
+    /// Thresholds for the next analysis: the review's sliders if used, else the strictness level;
+    /// the criteria (on/off) always come from the dialog.
+    fn effective_cull(&self) -> crate::quality::CullSettings {
+        let c = self.cull_settings;
+        match self.cull_custom {
+            Some(t) => crate::quality::CullSettings { blur: c.blur, shake: c.shake, dark: c.dark, bright: c.bright, misfire: c.misfire, ..t },
+            None => c.with_strictness(self.cull_level),
+        }
+    }
+
     /// Number of moves "Sort" would make (chosen groups and the review marks included).
     fn planned_count(&self) -> usize {
         self.report.as_ref().map(|r| self.chosen_plan(r).0.len()).unwrap_or(0)
@@ -235,12 +248,21 @@ impl App {
                     ui.checkbox(&mut s.dark, tr(l, "Stark unterbelichtet", "Badly underexposed"));
                     ui.checkbox(&mut s.bright, tr(l, "Stark überbelichtet", "Badly overexposed"));
                     ui.checkbox(&mut s.misfire, tr(l, "Fehlauslösung – fast einfarbig, schwarz, ohne Inhalt", "Misfire – almost one colour, black, no content"));
+                    if self.cull_custom.is_some() {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(tr(l, "Eigene Schwellen aus der Prüfansicht aktiv", "Own thresholds from the review in use")).color(theme::ACCENT));
+                            if ui.button(tr(l, "Zurück zum Strenge-Regler", "Back to the strictness slider")).clicked() {
+                                self.cull_custom = None;
+                            }
+                        });
+                    } else {
                     ui.horizontal(|ui| {
                         ui.label(tr(l, "Strenge", "Strictness"));
                         ui.add(egui::Slider::new(&mut self.cull_level, 1..=3).show_value(false));
                         let name = match self.cull_level { 1 => tr(l, "locker (nur eindeutige Fälle)", "loose (only clear cases)"), 2 => tr(l, "normal", "normal"), _ => tr(l, "streng", "strict") };
                         ui.label(egui::RichText::new(name).strong().color(theme::ACCENT));
                     });
+                    }
                 });
             });
             ui.add_space(10.0);
@@ -629,7 +651,7 @@ impl eframe::App for App {
                         self.group_choice = rep.groups.iter().map(|g| (true, g.name.clone())).collect();
                         // Culling: straight into the review.
                         if rep.cull && !rep.review.is_empty() {
-                            self.review = Some(crate::review::Review::new(ctx, rep.review.clone()));
+                            self.review = Some(crate::review::Review::new(ctx, rep.review.clone(), self.effective_cull()));
                             self.review_open = true;
                         }
                     } else {
@@ -726,7 +748,14 @@ impl eframe::App for App {
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::same(16))).show(ctx, |ui| {
             if self.review_open && !self.running {
                 if let Some(rv) = self.review.as_mut() {
-                    match rv.show(ui, l) {
+                    let action = rv.show(ui, l);
+                    if rv.tuned {
+                        // Criteria switched in the review count for the dialog too.
+                        let t = rv.settings;
+                        self.cull_custom = Some(t);
+                        (self.cull_settings.blur, self.cull_settings.shake, self.cull_settings.dark, self.cull_settings.bright, self.cull_settings.misfire) = (t.blur, t.shake, t.dark, t.bright, t.misfire);
+                    }
+                    match action {
                         crate::review::Action::Close => self.review_open = false,
                         crate::review::Action::Finish => {
                             self.dry_run = false;

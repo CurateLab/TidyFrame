@@ -109,6 +109,8 @@ pub struct ReviewItem {
     pub detail: String,
     /// Cached small upright preview (may be missing).
     pub thumb: std::path::PathBuf,
+    /// The measurements, so the review can judge again with other thresholds.
+    pub quality: Option<quality::Quality>,
 }
 
 /// A content group found by stage 5, as shown to the user for choosing.
@@ -333,11 +335,7 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
             let Some(q) = an[i].quality else { continue };
             judged += 1;
             let measured = quality::verdict(&q, s);
-            let values = crate::tr!(
-                "Schärfe {:.1}, Kanten {:.2}, Balance {:.2}, Helligkeit Ø {:.0} (1 %: {:.0}, 99 %: {:.0}), ausgefressen {:.1} %",
-                "sharpness {:.1}, edges {:.2}, balance {:.2}, brightness mean {:.0} (1 %: {:.0}, 99 %: {:.0}), blown out {:.1} %",
-                q.sharp, q.edge, q.motion, q.mean, q.p01, q.p99, q.clipped * 100.0
-            );
+            let values = quality::values(&q);
             let v = match (cfg.cull_overrides.get(&files[i].path), measured) {
                 (Some(false), _) => (None, values),
                 (Some(true), Some((r, why))) => (Some(r), why),
@@ -413,7 +411,7 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
             if reason.is_none() && cfg.cull_move_kept {
                 moves.push(PlannedMove { from: files[i].path.clone(), bucket: Bucket::Selected, keep: None, group: None });
             }
-            review.push(ReviewItem { path: files[i].path.clone(), reason, detail, thumb: hashing::thumb_file(&cfg.root, &files[i]) });
+            review.push(ReviewItem { path: files[i].path.clone(), reason, detail, thumb: hashing::thumb_file(&cfg.root, &files[i]), quality: an[i].quality });
         }
     }
     let why_cull: HashMap<&std::path::Path, &str> = review.iter().filter(|r| r.reason.is_some()).map(|r| (r.path.as_path(), r.detail.as_str())).collect();
