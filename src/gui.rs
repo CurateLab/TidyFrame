@@ -314,6 +314,7 @@ impl eframe::App for App {
         }
         if let Some(f) = ctx.input(|i| i.raw.dropped_files.first().and_then(|d| d.path.clone())) {
             self.folder = Some(if f.is_dir() { f } else { f.parent().map(|p| p.to_path_buf()).unwrap_or(f) });
+            self.autostart = self.dry_run && !self.running;
         }
         if let Some(r) = self.result.lock().unwrap().take() {
             self.running = false;
@@ -436,6 +437,7 @@ impl App {
                 if ui.add_enabled(!self.running, egui::Button::new(tr(l, "Ordner wählen …", "Choose folder …"))).clicked() {
                     if let Some(p) = rfd::FileDialog::new().pick_folder() {
                         self.folder = Some(p);
+                        self.autostart = self.dry_run;
                     }
                 }
                 if ui.add_enabled(!self.running && self.folder.is_some(), egui::Button::new(tr(l, "Letzten Lauf rückgängig", "Undo last run"))).clicked() {
