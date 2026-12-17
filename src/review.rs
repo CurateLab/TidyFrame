@@ -205,62 +205,71 @@ impl Review {
         let tr = |de: &'static str, en: &'static str| if l == Lang::En { en } else { de };
         let q = self.items.get(self.sel).and_then(|it| it.quality);
         let before = self.settings;
-        egui::Frame::new().fill(theme::CARD).stroke(Stroke::new(1.0_f32, theme::BORDER)).corner_radius(10.0).inner_margin(12.0).show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(egui::RichText::new(tr("WAS ZÄHLT ALS UNBRAUCHBAR?", "WHAT COUNTS AS UNUSABLE?")).small().strong().color(theme::MUTED));
-                for (lv, name) in [(1u8, tr("locker", "loose")), (2, tr("normal", "normal")), (3, tr("streng", "strict"))] {
-                    if ui.button(name).on_hover_text(tr("Alle Schwellen auf diese Strenge setzen", "Set every threshold to this strictness")).clicked() {
-                        self.settings = self.settings.with_strictness(lv);
+        // Fixed columns: criterion | measure | slider | value | this photo. Every row lines up,
+        // whatever the length of its texts.
+        ui.set_width(TUNE_W);
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(tr("Strenge", "Strictness")).color(theme::MUTED));
+            for (lv, name) in [(1u8, tr("locker", "loose")), (2, tr("normal", "normal")), (3, tr("streng", "strict"))] {
+                if ui.add_sized([72.0, 24.0], egui::Button::new(name)).on_hover_text(tr("Alle Schwellen auf diese Strenge setzen", "Set every threshold to this strictness")).clicked() {
+                    self.settings = self.settings.with_strictness(lv);
+                }
+            }
+            if self.manual.iter().any(|m| *m) {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button(tr("Handmarkierungen aufheben", "Clear manual marks")).on_hover_text(tr("Alle Bilder wieder nur nach den Schwellen markieren", "Mark every photo by the thresholds again")).clicked() {
+                        self.manual.iter_mut().for_each(|m| *m = false);
+                        self.reapply();
                     }
-                }
-                if self.manual.iter().any(|m| *m) && ui.button(tr("Handmarkierungen aufheben", "Clear manual marks")).on_hover_text(tr("Alle Bilder wieder nur nach den Schwellen markieren", "Mark every photo by the thresholds again")).clicked() {
-                    self.manual.iter_mut().for_each(|m| *m = false);
-                    self.reapply();
-                }
-            });
-            let s = &mut self.settings;
-            let this = |v: Option<String>| v.map(|v| format!("{}: {v}", tr("dieses Bild", "this photo"))).unwrap_or_default();
-            egui::Grid::new("tune").num_columns(3).spacing([12.0, 6.0]).show(ui, |ui| {
-                ui.checkbox(&mut s.blur, tr("Unscharf", "Blurred"));
-                let mut sharp = s.min_sharp;
-                ui.add(egui::Slider::new(&mut sharp, 2.0..=30.0).step_by(0.5).text(tr("Schärfe unter", "sharpness below")))
-                    .on_hover_text(tr("Schärfe der schärfsten Bildstelle. Höher = strenger. Bilder mit weichen Kanten zählen bis zum 1,6-fachen.", "Sharpness of the sharpest region. Higher = stricter. Photos with soft edges count up to 1.6 times this."));
-                if sharp != s.min_sharp {
-                    s.soft_sharp = sharp * 1.6;
-                    s.min_sharp = sharp;
-                }
-                ui.label(egui::RichText::new(this(q.map(|q| format!("{:.1}", q.sharp)))).small().color(theme::MUTED));
-                ui.end_row();
-                ui.label("");
-                ui.add(egui::Slider::new(&mut s.min_edge, 0.5..=1.4).step_by(0.01).text(tr("Kanten weicher als", "edges softer than")))
-                    .on_hover_text(tr("Kantensteilheit an der schärfsten Stelle (≈ 1 / Kantenbreite). Höher = strenger.", "Edge steepness in the sharpest region (≈ 1 / edge width). Higher = stricter."));
-                ui.label(egui::RichText::new(this(q.map(|q| format!("{:.2}", q.edge)))).small().color(theme::MUTED));
-                ui.end_row();
-                ui.checkbox(&mut s.shake, tr("Verwackelt", "Shaken"));
-                ui.add(egui::Slider::new(&mut s.shake_balance, 0.3..=0.95).step_by(0.01).text(tr("Balance unter", "balance below")))
-                    .on_hover_text(tr("Weichste ÷ steilste Richtung. Kleiner = in eine Richtung verschmiert. Höher = mehr unscharfe Bilder gelten als verwackelt.", "Softest ÷ steepest direction. Small = smeared in one direction. Higher = more blurred photos count as shaken."));
-                ui.label(egui::RichText::new(this(q.map(|q| format!("{:.2}", q.motion)))).small().color(theme::MUTED));
-                ui.end_row();
-                ui.checkbox(&mut s.dark, tr("Zu dunkel", "Too dark"));
-                ui.add(egui::Slider::new(&mut s.dark_p99, 5.0..=150.0).step_by(1.0).text(tr("hellste 1 % unter", "brightest 1 % below")))
-                    .on_hover_text(tr("Selbst die hellsten Stellen bleiben unter diesem Wert (0–255). Höher = strenger.", "Even the brightest parts stay below this (0–255). Higher = stricter."));
-                ui.label(egui::RichText::new(this(q.map(|q| format!("{:.0}", q.p99)))).small().color(theme::MUTED));
-                ui.end_row();
-                ui.checkbox(&mut s.bright, tr("Zu hell", "Too bright"));
-                let mut pct = s.bright_share * 100.0;
-                ui.add(egui::Slider::new(&mut pct, 5.0..=100.0).step_by(1.0).suffix(" %").text(tr("ausgefressen ab", "blown out from")))
-                    .on_hover_text(tr("Anteil der Pixel mit 250 oder mehr. Kleiner = strenger.", "Share of pixels at 250 or more. Smaller = stricter."));
-                s.bright_share = pct / 100.0;
-                ui.label(egui::RichText::new(this(q.map(|q| format!("{:.1} %", q.clipped * 100.0)))).small().color(theme::MUTED));
-                ui.end_row();
-                ui.checkbox(&mut s.misfire, tr("Fehlauslösung", "Misfire"));
-                ui.add(egui::Slider::new(&mut s.flat_std, 1.0..=25.0).step_by(0.5).text(tr("Streuung unter", "spread below")))
-                    .on_hover_text(tr("Wie stark die Helligkeit im Bild schwankt. Fast einfarbige Bilder liegen darunter. Höher = strenger.", "How much the brightness varies. Nearly single-coloured photos are below. Higher = stricter."));
-                ui.label(egui::RichText::new(this(q.map(|q| format!("{:.1}", q.std)))).small().color(theme::MUTED));
-                ui.end_row();
-            });
-            ui.label(egui::RichText::new(tr("Änderungen wirken sofort. Von Hand markierte Bilder (J/Y/N, Klick) behalten deine Wahl. Die Schwellen gelten auch für die nächste Analyse.", "Changes apply at once. Photos you marked by hand (J/Y/N, click) keep your choice. The thresholds also apply to the next analysis.")).small().color(theme::MUTED));
+                });
+            }
         });
+        ui.add_space(6.0);
+        ui.separator();
+        ui.add_space(4.0);
+        let s = &mut self.settings;
+        let head = |ui: &mut egui::Ui, t: &str, w: f32| {
+            ui.add_sized([w, 16.0], egui::Label::new(egui::RichText::new(t).small().strong().color(theme::MUTED)));
+        };
+        egui::Grid::new("tune").num_columns(5).spacing([10.0, 8.0]).show(ui, |ui| {
+            ui.label(egui::RichText::new(tr("KRITERIUM", "CRITERION")).small().strong().color(theme::MUTED));
+            ui.label(egui::RichText::new(tr("UNBRAUCHBAR, WENN", "UNUSABLE WHEN")).small().strong().color(theme::MUTED));
+            ui.label("");
+            head(ui, tr("SCHWELLE", "THRESHOLD"), VAL_W);
+            head(ui, tr("DIESES BILD", "THIS PHOTO"), THIS_W);
+            ui.end_row();
+
+            let mut sharp = s.min_sharp;
+            tune_row(ui, Some((&mut s.blur, tr("Unscharf", "Blurred"))), tr("Schärfe unter", "sharpness below"),
+                tr("Schärfe der schärfsten Bildstelle. Höher = strenger. Bilder mit weichen Kanten zählen bis zum 1,6-fachen.", "Sharpness of the sharpest region. Higher = stricter. Photos with soft edges count up to 1.6 times this."),
+                &mut sharp, 2.0..=30.0, 0.5, 1, "", q.map(|q| format!("{:.1}", q.sharp)));
+            if sharp != s.min_sharp {
+                s.soft_sharp = sharp * 1.6;
+                s.min_sharp = sharp;
+            }
+            tune_row(ui, None, tr("Kanten weicher als", "edges softer than"),
+                tr("Kantensteilheit an der schärfsten Stelle (≈ 1 / Kantenbreite). Höher = strenger.", "Edge steepness in the sharpest region (≈ 1 / edge width). Higher = stricter."),
+                &mut s.min_edge, 0.5..=1.4, 0.01, 2, "", q.map(|q| format!("{:.2}", q.edge)));
+            tune_row(ui, Some((&mut s.shake, tr("Verwackelt", "Shaken"))), tr("Balance unter", "balance below"),
+                tr("Weichste ÷ steilste Richtung. Kleiner = in eine Richtung verschmiert. Höher = mehr unscharfe Bilder gelten als verwackelt.", "Softest ÷ steepest direction. Small = smeared in one direction. Higher = more blurred photos count as shaken."),
+                &mut s.shake_balance, 0.3..=0.95, 0.01, 2, "", q.map(|q| format!("{:.2}", q.motion)));
+            tune_row(ui, Some((&mut s.dark, tr("Zu dunkel", "Too dark"))), tr("hellste 1 % unter", "brightest 1 % below"),
+                tr("Selbst die hellsten Stellen bleiben unter diesem Wert (0–255). Höher = strenger.", "Even the brightest parts stay below this (0–255). Higher = stricter."),
+                &mut s.dark_p99, 5.0..=150.0, 1.0, 0, "", q.map(|q| format!("{:.0}", q.p99)));
+            let mut pct = s.bright_share * 100.0;
+            tune_row(ui, Some((&mut s.bright, tr("Zu hell", "Too bright"))), tr("ausgefressen ab", "blown out from"),
+                tr("Anteil der Pixel mit 250 oder mehr. Kleiner = strenger.", "Share of pixels at 250 or more. Smaller = stricter."),
+                &mut pct, 5.0..=100.0, 1.0, 0, " %", q.map(|q| format!("{:.1} %", q.clipped * 100.0)));
+            if pct != s.bright_share * 100.0 {
+                s.bright_share = pct / 100.0;
+            }
+            tune_row(ui, Some((&mut s.misfire, tr("Fehlauslösung", "Misfire"))), tr("Streuung unter", "spread below"),
+                tr("Wie stark die Helligkeit im Bild schwankt. Fast einfarbige Bilder liegen darunter. Höher = strenger.", "How much the brightness varies. Nearly single-coloured photos are below. Higher = stricter."),
+                &mut s.flat_std, 1.0..=25.0, 0.5, 1, "", q.map(|q| format!("{:.1}", q.std)));
+        });
+        ui.add_space(4.0);
+        ui.separator();
+        ui.add(egui::Label::new(egui::RichText::new(tr("Änderungen wirken sofort. Von Hand markierte Bilder (J/Y/N, Klick) behalten deine Wahl. Die Schwellen gelten auch für die nächste Analyse.", "Changes apply at once. Photos you marked by hand (J/Y/N, click) keep your choice. The thresholds also apply to the next analysis.")).small().color(theme::MUTED)).wrap());
         if self.settings != before {
             self.tuned = true;
             self.reapply();
@@ -476,8 +485,22 @@ impl Review {
         ui.label(egui::RichText::new(tr("Pfeiltasten blättern · J/Y = behalten · N = aussortieren · Leertaste = umschalten und weiter · Strg+Mausrad = Zoom, ziehen = verschieben · H/D = heller/dunkler · L/R = drehen", "Arrow keys move · J/Y = keep · N = sort out · Space = toggle and next · Ctrl+wheel = zoom, drag = move · H/D = brighter/darker · L/R = turn")).small().color(theme::MUTED));
         ui.add_space(6.0);
         if self.show_tune {
-            self.tune(ui, l);
-            ui.add_space(6.0);
+            // A window of its own that can be dragged anywhere; it starts at the right edge,
+            // over the large photo, so the tile list stays free and keeps its full height.
+            let mut open = true;
+            let right_top = egui::pos2(ui.max_rect().right() - 8.0, ui.cursor().top());
+            egui::Window::new(tr("Schwellen", "Thresholds"))
+                .id(egui::Id::new("review_tune"))
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .pivot(egui::Align2::RIGHT_TOP)
+                .default_pos(right_top)
+                .constrain(true)
+                .show(&ctx, |ui| self.tune(ui, l));
+            if !open {
+                self.show_tune = false;
+            }
         }
 
         let vis = self.visible();
@@ -724,7 +747,8 @@ impl Review {
         }
         // Turn left / right (when the automatic rotation got it wrong); view only.
         let rr = 17.0;
-        for (k, (d, tip)) in [(3u8, tr("90° nach links drehen (L) – nur Ansicht", "Turn 90° left (L) – view only")), (1u8, tr("90° nach rechts drehen (R) – nur Ansicht", "Turn 90° right (R) – view only"))].into_iter().enumerate() {
+        // Left button: clockwise arrow, turns right; right button: counter-clockwise, turns left.
+        for (k, (d, tip)) in [(1u8, tr("90° nach rechts drehen (R) – nur Ansicht", "Turn 90° right (R) – view only")), (3u8, tr("90° nach links drehen (L) – nur Ansicht", "Turn 90° left (L) – view only"))].into_iter().enumerate() {
             let bc = egui::pos2(area.left() + 14.0 + rr + k as f32 * (2.0 * rr + 8.0), area.bottom() - 46.0 - rr);
             let br = ui
                 .interact(egui::Rect::from_center_size(bc, Vec2::splat(2.0 * rr)), ui.id().with(("turn", k)), egui::Sense::click())
@@ -781,12 +805,44 @@ fn paint_turned(p: &egui::Painter, tex: egui::TextureId, rect: egui::Rect, q: u8
     p.add(egui::Shape::mesh(mesh));
 }
 
+/// Width of the thresholds window's content and of its value columns.
+const TUNE_W: f32 = 560.0;
+const VAL_W: f32 = 72.0;
+const THIS_W: f32 = 78.0;
+
+/// One row of the thresholds grid: criterion (checkbox, or empty for a second measure of the
+/// row above), measure, slider, exact value, and the chosen photo's measured value.
+#[allow(clippy::too_many_arguments)]
+fn tune_row(ui: &mut egui::Ui, check: Option<(&mut bool, &str)>, measure: &str, tip: &str, v: &mut f32, range: std::ops::RangeInclusive<f32>, step: f64, decimals: usize, suffix: &str, this: Option<String>) {
+    let on = match check {
+        Some((b, name)) => {
+            ui.checkbox(b, name);
+            *b
+        }
+        None => {
+            ui.label("");
+            true
+        }
+    };
+    let tip_ui = |ui: &mut egui::Ui| {
+        ui.set_max_width(300.0);
+        ui.label(tip);
+    };
+    ui.add_enabled(on, egui::Label::new(measure)).on_hover_ui(tip_ui);
+    ui.spacing_mut().slider_width = 150.0;
+    ui.add_enabled(on, egui::Slider::new(v, range.clone()).step_by(step).show_value(false)).on_hover_ui(tip_ui);
+    ui.add_enabled_ui(on, |ui| {
+        ui.add_sized([VAL_W, 22.0], egui::DragValue::new(v).range(range).speed(step).fixed_decimals(decimals).suffix(suffix));
+    });
+    ui.add_sized([THIS_W, 22.0], egui::Label::new(egui::RichText::new(this.unwrap_or_else(|| "–".into())).monospace().color(theme::MUTED)));
+    ui.end_row();
+}
+
 /// Round arrow (three quarters of a circle with a head): clockwise for "turn right".
 fn turn_icon(p: &egui::Painter, c: egui::Pos2, r: f32, cw: bool) {
     let stroke = Stroke::new(2.0_f32, Color32::WHITE);
-    // Mirrored after user feedback: drawn the other way round, the open arc read as the
-    // opposite direction next to its button.
-    let s = if cw { -1.0 } else { 1.0 };
+    // Screen y points down, so a growing angle runs clockwise.
+    let s = if cw { 1.0 } else { -1.0 };
     // Three quarters of a circle that end at the top (-90°), so the arrow head sits on top.
     let a1 = -std::f32::consts::FRAC_PI_2;
     let a0 = a1 - s * 1.5 * std::f32::consts::PI;
