@@ -486,10 +486,10 @@ fn timeline(ui: &mut egui::Ui, step: Step, frac: f32, by_class: bool, cull: bool
     }
     stages.extend::<[(&[Step], &str); 1]>([
         // The fine check runs inside the plan, so both share one point.
-        (&[Step::Refine, Step::Plan], tr(l, "Fein + Plan", "Fine + plan")),
+        (&[Step::Refine, Step::Plan], tr(l, "Plan", "Plan")),
     ]);
     if by_class {
-        stages.push((&[Step::Classify], tr(l, "Gruppen", "Content groups")));
+        stages.push((&[Step::Classify], tr(l, "Gruppen", "Groups")));
     }
     if moving {
         stages.push((&[Step::Move], tr(l, "Verschieben", "Move")));
@@ -1136,7 +1136,10 @@ impl App {
                     [("CPU", Some(s.cpu_total), Some(s.cpu_self)), ("RAM", Some(s.ram_total), Some(s.ram_self)), ("GPU", s.gpu, None), (disk, s.disk, None)];
                 // The limit sliders sit right of the gauges, so the chart below gets more height.
                 const SLIDERS: f32 = 300.0;
-                let per_row = (((ui.available_width() - SLIDERS - 16.0) / 116.0) as usize).clamp(1, 4);
+                // Wide card: the sliders stand right of the four gauges; narrow card: they wrap below.
+                let wide = ui.available_width() >= 4.0 * 116.0 + SLIDERS + 16.0;
+                let side = if wide { SLIDERS } else { 0.0 };
+                let per_row = (((ui.available_width() - side - 16.0) / 116.0) as usize).clamp(1, 4);
                 ui.horizontal_wrapped(|ui| {
                     ui.label(egui::RichText::new(tr(l, "Anzeigen:", "Show:")).small().color(theme::MUTED));
                     for (i, (label, _, _)) in items.iter().enumerate() {
@@ -1144,11 +1147,11 @@ impl App {
                     }
                 });
                 let items: Vec<_> = items.into_iter().enumerate().filter(|(i, _)| self.chart_show[*i]).collect();
-                ui.horizontal_top(|ui| {
+                ui.horizontal_wrapped(|ui| {
                 // Gauges and the slider block share the width with equal gaps between them.
                 ui.spacing_mut().item_spacing.x = 0.0;
                 let cols = per_row.min(items.len().max(1)) as f32;
-                let gap = ((ui.available_width() - cols * 108.0 - SLIDERS) / cols).max(8.0);
+                let gap = ((ui.available_width() - cols * 108.0 - side) / cols).max(8.0);
                 ui.vertical(|ui| {
                     for chunk in items.chunks(per_row) {
                         ui.horizontal_top(|ui| {
@@ -1161,8 +1164,12 @@ impl App {
                         });
                     }
                 });
-                // Sliders sit at the right edge.
-                ui.add_space(gap);
+                // Sliders sit at the right edge, or on their own line in a narrow card.
+                if wide {
+                    ui.add_space(gap);
+                } else {
+                    ui.end_row();
+                }
                 ui.vertical(|ui| {
                     ui.set_width(SLIDERS);
                     ui.spacing_mut().item_spacing.x = 8.0;
@@ -1232,20 +1239,25 @@ impl App {
                 ui.add_space(4.0);
             }
             // Fixed columns: [tick + name] [count] [samples] [folder], so the rows line up.
+            // As many samples as fit, so the folder buttons never leave the card.
+            let fit = ((ui.available_width() - 170.0 - 70.0 - 40.0 - 36.0) / 58.0).floor().clamp(1.0, 5.0) as usize;
             egui::Grid::new("groups_grid").num_columns(4).spacing([12.0, 6.0]).min_col_width(0.0).show(ui, |ui| {
                 for (i, (n, cohesion, samples, name)) in groups.iter().enumerate() {
+                    let samples = &samples[..samples.len().min(fit)];
                     ui.horizontal(|ui| {
-                        ui.set_min_width(190.0);
+                        ui.set_min_width(170.0);
+                        ui.set_min_height(52.0);
                         if dry {
                             let c = &mut self.group_choice[i];
                             ui.checkbox(&mut c.0, "");
-                            ui.add(egui::TextEdit::singleline(&mut c.1).desired_width(150.0));
+                            ui.add(egui::TextEdit::singleline(&mut c.1).desired_width(130.0));
                         } else {
                             ui.label(egui::RichText::new(name).strong());
                         }
                     });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.set_min_width(80.0);
+                    ui.horizontal(|ui| {
+                        ui.set_min_width(70.0);
+                        ui.set_min_height(52.0);
                         ui.label(format!("{n} {}", tr(l, "Bilder", "images")))
                             .on_hover_text(format!("{} {:.0} %", tr(l, "Sicherheit", "Confidence"), cohesion * 100.0));
                     });
@@ -1258,15 +1270,18 @@ impl App {
                                 ui.add_sized([52.0, 52.0], egui::Label::new("…"));
                             }
                         }
-                        // Fill the row up to five samples so the folder buttons stand in one column.
-                        for _ in samples.len()..5 {
+                        // Fill the row up so the folder buttons stand in one column.
+                        for _ in samples.len()..fit {
                             ui.add_space(52.0 + ui.spacing().item_spacing.x);
                         }
                     });
+                    ui.horizontal(|ui| {
+                    ui.set_min_height(52.0);
                     let tip = if dry { tr(l, "Ordner gibt es erst nach „Sortieren“", "The folder exists after “Sort”") } else { tr(l, "Ordner öffnen", "Open folder") };
                     if theme::folder_button(ui, !dry, tip).clicked() {
                         open = Some(name.clone());
                     }
+                    });
                     ui.end_row();
                 }
             });
@@ -1456,7 +1471,7 @@ impl App {
             theme::card(ui, tr(l, "Ergebnis", "Result"), |ui| {
                 let stay = rep.scanned.saturating_sub(rep.moves.len());
                 let heading = if rep.dry_run {
-                    tr(l, "Analyse fertig, es wurde noch nichts verändert. Mit „Sortieren“ oben rechts werden die Dateien in die Ordner verschoben.", "Analysis done, nothing was changed yet. Click “Sort” at the top right to move the files into the folders.")
+                    tr(l, "Analyse fertig, es wurde noch nichts verändert. Mit „Sortieren“ (links unter dem Ordner) werden die Dateien in die Ordner verschoben.", "Analysis done, nothing was changed yet. Click “Sort” (left, below the folder) to move the files into the folders.")
                 } else {
                     tr(l, "Fertig. Die Dateien wurden verschoben, nichts wurde gelöscht.", "Done. Files were moved, nothing was deleted.")
                 };
