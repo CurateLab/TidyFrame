@@ -16,8 +16,8 @@ Offline photo sorter written in Rust. Finds duplicates by **content** (never by 
 - Similar images (perceptual hash) → `similar_to_review` (review them yourself)
 - Broken files → `errors`
 - Optionally by subject: people, animals, vehicles, food → `subjects/people`, `subjects/animals`, `subjects/vehicles`, `subjects/food` (local AI model YOLOX-S, offline; images without a clear subject stay where they are)
-- Two steps in the GUI: choosing a folder starts the analysis at once (it changes nothing), “Sort” then moves the findings into the folders. Plus a journal, “Undo last run” and a cache (resumable)
-- “Move everything back up”: pulls every photo and video out of all subfolders into the chosen folder and removes the empty subfolders, to sort again from scratch (other files and hidden folders stay; undo works)
+- Two steps in the GUI: choose a folder (nothing starts by itself), “Analyze” shows what would happen without changing anything, “Sort” then moves the findings into the folders. Plus a journal, “Undo last run” and a cache (resumable)
+- “Move all to root”: pulls every photo and video out of all subfolders into the chosen folder and removes the empty subfolders, to sort again from scratch (other files and hidden folders stay; undo works)
 - Nothing is ever deleted, only moved; size or hash is verified
 - GUI with round gauges for CPU, RAM, GPU (any vendor via Windows counters) and disk, green/yellow/red depending on load; the inner blue part is TidyFrame's share
 - Slider “TidyFrame may use” for CPU (cores, live), RAM (limit for image data loaded at the same time) and GPU (applies to the AI analysis)
