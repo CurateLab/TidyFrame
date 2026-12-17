@@ -36,6 +36,8 @@ pub struct App {
     stats: Stats,
     last_sample: Instant,
     hist: [std::collections::VecDeque<f32>; 4],
+    /// Which signals are shown (CPU, RAM, GPU, disk) in the gauges and the history chart.
+    chart_show: [bool; 4],
     report_at: Option<Instant>,
     thumbs: std::collections::HashMap<PathBuf, Option<egui::TextureHandle>>,
     /// Planned "flatten" moves waiting for confirmation.
@@ -81,6 +83,7 @@ impl App {
             stats: Stats::default(),
             last_sample: Instant::now() - Duration::from_secs(5),
             hist: Default::default(),
+            chart_show: [true; 4],
             report_at: None,
             thumbs: Default::default(),
             flat_plan: None,
@@ -112,18 +115,11 @@ impl App {
         cfg.lang = self.lang;
         cfg.similar_threshold = self.threshold;
         cfg.by_class = self.by_class;
-        // Sorting after an analysis: move exactly the groups the user accepted, under their names.
-        if !self.dry_run && self.by_class {
-            if let Some(rep) = self.report.as_ref().filter(|r| r.dry_run && r.by_class) {
-                cfg.groups = Some(
-                    rep.groups
-                        .iter()
-                        .zip(&self.group_choice)
-                        .filter(|(_, c)| c.0)
-                        .map(|(g, c)| (c.1.clone(), g.files.clone()))
-                        .collect(),
-                );
-            }
+        // Sorting after an analysis: move exactly its plan, with the groups the user accepted under
+        // their names, instead of analysing again. The timeline then only runs the last stage.
+        let plan = if self.dry_run { None } else { self.report.as_ref().filter(|r| r.dry_run && self.folder.is_some()).map(|rep| self.chosen_plan(rep)) };
+        if let Some(rep) = self.report.as_ref().filter(|_| plan.is_some()) {
+            cfg.by_class = rep.by_class;
         }
         let (budget, progress, result) = (self.budget.clone(), self.progress.clone(), self.result.clone());
         self.running = true;
@@ -131,9 +127,37 @@ impl App {
         self.message.clear();
         self.message_ok = false;
         std::thread::spawn(move || {
-            let r = pipeline::run(&cfg, &budget, &progress).map_err(|e| e.to_string());
-            *result.lock().unwrap() = Some(r);
+            let r = match plan {
+                Some((moves, scanned, groups)) => pipeline::apply(&cfg, moves, scanned, groups, &progress),
+                None => pipeline::run(&cfg, &budget, &progress),
+            };
+            *result.lock().unwrap() = Some(r.map_err(|e| e.to_string()));
         });
+    }
+
+    /// The analysis' plan as the user chose it: all non-group moves, plus the ticked content
+    /// groups under their (possibly renamed) folder names.
+    fn chosen_plan(&self, rep: &Report) -> (Vec<crate::plan::PlannedMove>, usize, Vec<pipeline::FoundGroup>) {
+        let mut moves = Vec::new();
+        let mut groups = Vec::new();
+        for m in &rep.moves {
+            if !m.bucket.is_subject() {
+                moves.push(m.clone());
+                continue;
+            }
+            let k = rep.groups.iter().position(|g| Some(&g.name) == m.group.as_ref());
+            if let Some((true, name)) = k.and_then(|k| self.group_choice.get(k)) {
+                let mut m = m.clone();
+                m.group = Some(crate::groups::folder_name(name));
+                moves.push(m);
+            }
+        }
+        for (g, (on, name)) in rep.groups.iter().zip(&self.group_choice) {
+            if *on {
+                groups.push(pipeline::FoundGroup { name: crate::groups::folder_name(name), files: g.files.clone(), cohesion: g.cohesion });
+            }
+        }
+        (moves, rep.scanned, groups)
     }
 
     /// Round gauge; the colour changes with the load (green → yellow → red). Inner arc: TidyFrame's share.
@@ -254,7 +278,9 @@ fn open_in_explorer(p: &std::path::Path) -> Result<(), String> {
 
 /// Progress as one beam across all stages: finished stages are filled, the current one fills
 /// by its own share, a pulsing head marks the position. Stages that do not run are left out.
-fn timeline(ui: &mut egui::Ui, step: Step, frac: f32, by_class: bool, moving: bool, l: Lang) {
+/// Progress beam over the stages of a run. `waiting`: the analysis is finished and only the last
+/// stage ("Move", i.e. "Sort") is still open; nothing runs, so nothing pulses.
+fn timeline(ui: &mut egui::Ui, step: Step, frac: f32, by_class: bool, moving: bool, waiting: bool, l: Lang) {
     let mut stages: Vec<(&[Step], &str)> = vec![
         (&[Step::Scan], tr(l, "Suchen", "Scan")),
         (&[Step::Quick], tr(l, "Schnell", "Quick")),
@@ -264,13 +290,15 @@ fn timeline(ui: &mut egui::Ui, step: Step, frac: f32, by_class: bool, moving: bo
         (&[Step::Refine, Step::Plan], tr(l, "Fein + Plan", "Fine + plan")),
     ];
     if by_class {
-        stages.push((&[Step::Classify], tr(l, "Inhalt", "Content groups")));
+        stages.push((&[Step::Classify], tr(l, "Gruppen", "Content groups")));
     }
     if moving {
         stages.push((&[Step::Move], tr(l, "Verschieben", "Move")));
     }
     let n = stages.len() as f32;
-    let cur = if step == Step::Done {
+    let cur = if waiting {
+        n - 1.0
+    } else if step == Step::Done {
         n
     } else {
         match stages.iter().position(|(s, _)| s.contains(&step)) {
@@ -278,7 +306,7 @@ fn timeline(ui: &mut egui::Ui, step: Step, frac: f32, by_class: bool, moving: bo
             None => stages.iter().position(|(s, _)| s[0] > step).unwrap_or(stages.len()) as f32,
         }
     };
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 58.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 46.0), egui::Sense::hover());
     let painter = ui.painter_at(rect.expand(4.0));
     let x0 = rect.left() + 14.0;
     let x1 = rect.right() - 14.0;
@@ -293,7 +321,7 @@ fn timeline(ui: &mut egui::Ui, step: Step, frac: f32, by_class: bool, moving: bo
     for (i, (_, name)) in stages.iter().enumerate() {
         let x = x_at(i as f32 + 0.5);
         let done = cur >= i as f32 + 1.0;
-        let active = !done && cur >= i as f32;
+        let active = !waiting && !done && cur >= i as f32;
         let (fill, text) = if done {
             (theme::ACCENT, Color32::from_rgb(120, 230, 180))
         } else if active {
@@ -308,7 +336,7 @@ fn timeline(ui: &mut egui::Ui, step: Step, frac: f32, by_class: bool, moving: bo
         painter.text(egui::pos2(x, y + 14.0), egui::Align2::CENTER_TOP, *name, egui::FontId::proportional(12.0), text);
     }
     // Pulsing head.
-    if step != Step::Done {
+    if step != Step::Done && !waiting {
         let k = 0.5 + 0.5 * (t * 4.0).sin().abs();
         painter.circle_filled(egui::pos2(head, y), 9.0 + 5.0 * k, theme::ACCENT.gamma_multiply(0.25 * k));
         painter.circle_filled(egui::pos2(head, y), 5.0, Color32::WHITE);
@@ -354,10 +382,10 @@ fn stat_tile(ui: &mut egui::Ui, width: f32, value: f32, color: Color32, title: &
 const SERIES_COLORS: [Color32; 4] = [Color32::from_rgb(32, 201, 172), Color32::from_rgb(240, 170, 60), Color32::from_rgb(90, 160, 255), Color32::from_rgb(180, 120, 230)];
 
 /// Large history chart (line plot) with grid, axis and legend.
-fn big_chart(ui: &mut egui::Ui, hist: &[std::collections::VecDeque<f32>; 4], names: [&str; 4], l: Lang, height: f32) {
-    // Legend with current values
+fn big_chart(ui: &mut egui::Ui, hist: &[std::collections::VecDeque<f32>; 4], show: &[bool; 4], names: [&str; 4], l: Lang, height: f32) {
+    // Legend with current values (only the signals that are switched on).
     ui.horizontal_wrapped(|ui| {
-        for i in 0..4 {
+        for i in (0..4).filter(|&i| show[i]) {
             let v = hist[i].back().copied().unwrap_or(0.0);
             let (dot, _) = ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
             ui.painter().circle_filled(dot.center(), 4.0, SERIES_COLORS[i]);
@@ -384,15 +412,23 @@ fn big_chart(ui: &mut egui::Ui, hist: &[std::collections::VecDeque<f32>; 4], nam
     let x_of = |i: usize, n: usize| plot.right() - plot.width() * (n - 1 - i) as f32 / (HIST_LEN - 1) as f32;
     for (si, h) in hist.iter().enumerate() {
         let n = h.len();
-        if n < 2 {
+        if n < 2 || !show[si] {
             continue;
         }
         let pts: Vec<Pos2> = h.iter().enumerate().map(|(i, v)| Pos2::new(x_of(i, n), y_of(*v))).collect();
         if si == 0 {
-            let mut fill = pts.clone();
-            fill.push(Pos2::new(pts.last().unwrap().x, plot.bottom()));
-            fill.push(Pos2::new(pts[0].x, plot.bottom()));
-            p.add(Shape::convex_polygon(fill, SERIES_COLORS[0].gamma_multiply(0.10), Stroke::NONE));
+            // Area under the CPU line: one quad per segment (the outline is not convex).
+            let col = SERIES_COLORS[0].gamma_multiply(0.10);
+            let mut mesh = egui::Mesh::default();
+            for w in pts.windows(2) {
+                let i = mesh.vertices.len() as u32;
+                for q in [w[0], w[1], Pos2::new(w[1].x, plot.bottom()), Pos2::new(w[0].x, plot.bottom())] {
+                    mesh.colored_vertex(q, col);
+                }
+                mesh.add_triangle(i, i + 1, i + 2);
+                mesh.add_triangle(i, i + 2, i + 3);
+            }
+            p.add(Shape::mesh(mesh));
         }
         p.add(Shape::line(pts, Stroke::new(1.8_f32, SERIES_COLORS[si])));
     }
@@ -404,7 +440,7 @@ fn big_chart(ui: &mut egui::Ui, hist: &[std::collections::VecDeque<f32>; 4], nam
             let mut txt = String::new();
             for i in 0..4 {
                 let n = hist[i].len();
-                if back < n {
+                if back < n && show[i] {
                     txt.push_str(&format!("{} {:.0} %  ", names[i], hist[i][n - 1 - back]));
                 }
             }
@@ -767,7 +803,13 @@ impl App {
                 let items: [(&str, Option<f32>, Option<f32>); 4] =
                     [("CPU", Some(s.cpu_total), Some(s.cpu_self)), ("RAM", Some(s.ram_total), Some(s.ram_self)), ("GPU", s.gpu, None), (disk, s.disk, None)];
                 let per_row = ((ui.available_width() / 118.0) as usize).clamp(1, 4);
-                let items: Vec<_> = items.into_iter().enumerate().collect();
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new(tr(l, "Anzeigen:", "Show:")).small().color(theme::MUTED));
+                    for (i, (label, _, _)) in items.iter().enumerate() {
+                        ui.checkbox(&mut self.chart_show[i], *label);
+                    }
+                });
+                let items: Vec<_> = items.into_iter().enumerate().filter(|(i, _)| self.chart_show[*i]).collect();
                 ui.vertical(|ui| {
                     for chunk in items.chunks(per_row) {
                         ui.horizontal_top(|ui| {
@@ -807,7 +849,7 @@ impl App {
             ui.add_space(8.0);
             ui.label(egui::RichText::new(tr(l, "Verlauf der letzten 5 Minuten", "History of the last 5 minutes").to_uppercase()).small().color(theme::MUTED).strong());
             let h = (ui.available_height() - 92.0).max(110.0);
-            big_chart(ui, &self.hist, ["CPU", "RAM", "GPU", tr(l, "Datenträger", "Disk")], l, h);
+            big_chart(ui, &self.hist, &self.chart_show, ["CPU", "RAM", "GPU", tr(l, "Datenträger", "Disk")], l, h);
         });
     }
 
@@ -971,11 +1013,33 @@ impl App {
                 let p = &self.progress;
                 let done = p.done.load(std::sync::atomic::Ordering::SeqCst);
                 let total = p.total.load(std::sync::atomic::Ordering::SeqCst);
-                ui.label(egui::RichText::new(format!("{:.0} %", p.percent())).monospace().size(28.0).strong());
-                timeline(ui, p.step(), p.percent() / 100.0, self.by_class, !self.dry_run, l);
                 let eta = p.eta_secs().map(|s| format!("{}:{:02}", s / 60, s % 60)).unwrap_or_else(|| "–".into());
-                ui.label(format!("{done}/{total} · {:.1} {} · {} {}", p.rate(), tr(l, "Bilder/s", "images/s"), tr(l, "Restzeit", "ETA"), eta));
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(format!("{:.0} %", p.percent())).monospace().size(18.0).strong());
+                    ui.label(format!("{done}/{total} · {:.1} {} · {} {}", p.rate(), tr(l, "Bilder/s", "images/s"), tr(l, "Restzeit", "ETA"), eta));
+                });
+                timeline(ui, p.step(), p.percent() / 100.0, self.by_class, !self.dry_run, false, l);
                 ui.label(egui::RichText::new(p.current.lock().unwrap().clone()).small().color(theme::MUTED));
+            });
+            ui.add_space(10.0);
+        } else if let Some(rep) = &self.report {
+            // The finished run keeps its timeline: what already ran is ticked; after an analysis
+            // "Move" (= "Sort") is shown as still open.
+            let (by_class, dry, scanned, n) = (rep.by_class, rep.dry_run, rep.scanned, rep.moves.len());
+            theme::card(ui, tr(l, "Fortschritt", "Progress"), |ui| {
+                let head = if dry { tr(l, "Analyse fertig", "Analysis done") } else { tr(l, "Fertig", "Done") };
+                let line = if !dry {
+                    format!("{scanned} {} · {}", tr(l, "Bilder geprüft", "images checked"), tr(l, "sortiert", "sorted"))
+                } else if n > 0 {
+                    format!("{scanned} {} · {} {n} {}", tr(l, "Bilder geprüft", "images checked"), tr(l, "offen: „Sortieren“ verschiebt", "open: “Sort” moves"), tr(l, "Dateien", "files"))
+                } else {
+                    format!("{scanned} {} · {}", tr(l, "Bilder geprüft", "images checked"), tr(l, "nichts zu sortieren", "nothing to sort"))
+                };
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(head).size(18.0).strong());
+                    ui.label(line);
+                });
+                timeline(ui, Step::Done, 1.0, by_class, true, dry && n > 0, l);
             });
             ui.add_space(10.0);
         }

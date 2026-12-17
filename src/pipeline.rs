@@ -355,6 +355,25 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
     Ok(report)
 }
 
+/// "Sort" after an analysis: moves exactly the analysis' plan (as the user chose it) without
+/// analysing again, so the run only goes through the last stage, "Move".
+pub fn apply(cfg: &Config, moves: Vec<PlannedMove>, scanned: usize, groups: Vec<FoundGroup>, progress: &Arc<Progress>) -> Result<Report> {
+    if !cfg.root.is_dir() {
+        bail!(crate::tr!("Ordner nicht gefunden: {}", "Folder not found: {}", cfg.root.display()));
+    }
+    progress.cancel.store(false, Ordering::SeqCst);
+    crate::config::set_lang(cfg.lang);
+    log::info(crate::tr!("Sortieren: {} Verschiebungen aus der Analyse", "Sort: {} moves from the analysis", moves.len()));
+    progress.begin(Step::Move, moves.len());
+    let applied = execute::run(&cfg.root, cfg.lang, &moves, |i, p| {
+        progress.done.store(i + 1, Ordering::SeqCst);
+        *progress.current.lock().unwrap() = p.display().to_string();
+    })?;
+    log::info(crate::tr!("Verschoben: {} Dateien (Journal in .tidyframe)", "Moved: {} files (journal in .tidyframe)", applied.len()));
+    progress.begin(Step::Done, 0);
+    Ok(Report { scanned, moves, applied: applied.len(), dry_run: false, by_class: cfg.by_class, groups })
+}
+
 /// Stage 5: content fingerprints for the images that would otherwise stay (originals and unique
 /// images), then automatic groups, planned into `subjects/<group>`. With `cfg.groups` (the user's
 /// choice) nothing is searched; exactly those files are planned. `None` = cancelled.
@@ -517,6 +536,20 @@ mod tests {
         assert!(r.join("errors/broken.jpg").exists());
         assert_eq!(execute::undo_last(r).unwrap(), 2);
         assert!(r.join("broken.jpg").exists());
+    }
+
+    #[test]
+    fn apply_moves_exactly_the_plan() {
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        png(&r.join("a.png"), 0);
+        png(&r.join("b.png"), 120);
+        let cfg = Config::new(r.to_path_buf());
+        let moves = vec![PlannedMove { from: r.join("a.png"), bucket: Bucket::Subjects, keep: None, group: Some("docs".into()) }];
+        let rep = apply(&cfg, moves, 2, Vec::new(), &Arc::new(Progress::default())).unwrap();
+        assert_eq!((rep.applied, rep.dry_run, rep.scanned), (1, false, 2));
+        assert!(r.join("subjects").join("docs").join("a.png").exists() && r.join("b.png").exists());
+        assert_eq!(execute::undo_last(r).unwrap(), 1);
     }
 
     #[test]
