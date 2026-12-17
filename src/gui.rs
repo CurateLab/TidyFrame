@@ -327,11 +327,12 @@ impl eframe::App for App {
         ctx.request_repaint_after(Duration::from_millis(500));
         if self.autostart {
             self.autostart = false;
+            self.dry_run = true;
             self.start();
         }
         if let Some(f) = ctx.input(|i| i.raw.dropped_files.first().and_then(|d| d.path.clone())) {
             self.folder = Some(if f.is_dir() { f } else { f.parent().map(|p| p.to_path_buf()).unwrap_or(f) });
-            self.autostart = self.dry_run && !self.running;
+            self.autostart = !self.running;
         }
         if let Some(r) = self.result.lock().unwrap().take() {
             self.running = false;
@@ -437,8 +438,16 @@ impl App {
                 self.progress.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
             }
         } else {
-            let label = if self.dry_run { tr(l, "Plan erstellen", "Create plan") } else { tr(l, "Sortieren", "Sort") };
-            if theme::primary_button(ui, self.folder.is_some(), label).clicked() {
+            // Zwei Schritte: erst Analyse (verändert nichts), dann Sortieren (verschiebt in die Ordner).
+            let can_sort = self.report.as_ref().map(|r| r.dry_run && !r.moves.is_empty()).unwrap_or(false);
+            let n = self.report.as_ref().map(|r| r.moves.len()).unwrap_or(0);
+            let sort_label = if can_sort { format!("{} ({n})", tr(l, "Sortieren", "Sort")) } else { tr(l, "Sortieren", "Sort").to_string() };
+            if theme::primary_button(ui, can_sort, &sort_label).on_hover_text(tr(l, "Verschiebt die gefundenen Dateien in die Ordner. Es wird nichts gelöscht.", "Moves the findings into the folders. Nothing is deleted.")).clicked() {
+                self.dry_run = false;
+                self.start();
+            }
+            if ui.add_enabled(self.folder.is_some(), egui::Button::new(tr(l, "Analysieren", "Analyze"))).clicked() {
+                self.dry_run = true;
                 self.start();
             }
         }
@@ -454,7 +463,7 @@ impl App {
                 if ui.add_enabled(!self.running, egui::Button::new(tr(l, "Ordner wählen …", "Choose folder …"))).clicked() {
                     if let Some(p) = rfd::FileDialog::new().pick_folder() {
                         self.folder = Some(p);
-                        self.autostart = self.dry_run;
+                        self.autostart = true;
                     }
                 }
                 if ui.add_enabled(!self.running && self.folder.is_some(), egui::Button::new(tr(l, "Letzten Lauf rückgängig", "Undo last run"))).clicked() {
@@ -469,8 +478,6 @@ impl App {
                 None => ui.label(egui::RichText::new(tr(l, "… oder Ordner hierher ziehen", "… or drop a folder here")).color(theme::MUTED)),
             };
             ui.add_space(4.0);
-            let dry_label = tr(l, "Trockenlauf (nur anzeigen, nichts verschieben)", "Dry run (preview only, move nothing)");
-            ui.checkbox(&mut self.dry_run, dry_label);
             ui.horizontal_wrapped(|ui| {
                 ui.label(tr(l, "Ähnlichkeit (Abstand)", "Similarity (distance)"));
                 ui.add(egui::Slider::new(&mut self.threshold, 0..=16));
@@ -635,7 +642,7 @@ impl App {
             theme::card(ui, tr(l, "Ergebnis", "Result"), |ui| {
                 let stay = rep.scanned.saturating_sub(rep.moves.len());
                 let heading = if rep.dry_run {
-                    tr(l, "Das ist nur ein Plan, es wurde nichts verändert.", "This is only a plan, nothing was changed.")
+                    tr(l, "Analyse fertig, es wurde noch nichts verändert. Mit „Sortieren“ oben rechts werden die Dateien in die Ordner verschoben.", "Analysis done, nothing was changed yet. Click “Sort” at the top right to move the files into the folders.")
                 } else {
                     tr(l, "Fertig. Die Dateien wurden verschoben, nichts wurde gelöscht.", "Done. Files were moved, nothing was deleted.")
                 };
@@ -692,7 +699,7 @@ impl App {
             self.gallery(ui);
         } else if !self.running {
             theme::card(ui, tr(l, "Ergebnis", "Result"), |ui| {
-                ui.label(egui::RichText::new(tr(l, "Wähle einen Ordner und erstelle einen Plan. Erst im Trockenlauf wird nichts verändert.", "Choose a folder and create a plan. A dry run changes nothing.")).color(theme::MUTED));
+                ui.label(egui::RichText::new(tr(l, "Wähle einen Ordner (oder ziehe ihn ins Fenster): Die Analyse startet sofort und verändert nichts.", "Choose a folder (or drop it into the window): the analysis starts at once and changes nothing.")).color(theme::MUTED));
             });
         }
         if let (Some(b), Some(root)) = (open_bucket, self.folder.clone()) {
@@ -707,7 +714,7 @@ impl App {
                     let _ = std::process::Command::new("explorer").arg(&p).spawn();
                 }
                 None => {
-                    self.message = tr(l, "Dieser Ordner existiert noch nicht: Im Trockenlauf wurde nichts verschoben. Schalte den Trockenlauf aus und sortiere, dann entsteht er.", "This folder does not exist yet: a dry run moves nothing. Turn off the dry run and sort to create it.").to_string();
+                    self.message = tr(l, "Dieser Ordner existiert noch nicht: Die Analyse verschiebt nichts. Klicke auf „Sortieren“, dann entsteht er.", "This folder does not exist yet: the analysis moves nothing. Click “Sort” and it will be created.").to_string();
                 }
             }
         }

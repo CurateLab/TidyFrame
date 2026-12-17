@@ -15,7 +15,7 @@ Offline-Foto-Sortierer in Rust. Findet Duplikate nach **Inhalt** (nie nach Namen
 - Exakte Duplikate (BLAKE3) → `_duplikate_2_delete` (sicher löschbar)
 - Ähnliche Bilder (Perceptual Hash) → `aehnlich_zum_pruefen` (selbst sichten)
 - Defekte Dateien → `fehler`
-- Trockenlauf, Journal, „Letzten Lauf rückgängig“, Cache (fortsetzbar)
+- Zwei Schritte in der Oberfläche: Ordner wählen startet sofort die Analyse (verändert nichts), „Sortieren“ verschiebt dann in die Ordner. Dazu Journal, „Letzten Lauf rückgängig“, Cache (fortsetzbar)
 - Es wird nie gelöscht, nur verschoben, Größe bzw. Hash werden geprüft
 - GUI mit runden Gauges für CPU, RAM, GPU (jede Marke über Windows-Zähler) und Datenträger, je nach Last grün/gelb/rot; innen blau der Anteil von TidyFrame
 - Regler „TidyFrame darf verwenden“ für CPU (Rechenkerne live), RAM (Limit für gleichzeitig geladene Bilddaten) und GPU (wirkt bei der KI-Analyse ab v0.2)
@@ -41,7 +41,7 @@ Ordner kann auch per Drag-and-Drop auf das Fenster gezogen werden.
 
 ## English
 
-TidyFrame is an offline photo sorter written in Rust. It finds exact duplicates by content (never by name), similar images and broken files, and sorts them into subfolders (`_duplicates_2_delete`, `similar_to_review`, `errors`). Nothing is ever deleted, only moved; every run has a dry run, a journal and an undo. The GUI and the console show live gauges for CPU, RAM, GPU and disk, a slider sets how much of the PC TidyFrame may use, and a log viewer explains every decision. Analysis works in stages: cheap checks first, exact checks only for unclear cases. English is the default; use `--lang de` (or the language switch in the GUI) for German folder names and messages.
+TidyFrame is an offline photo sorter written in Rust. It finds exact duplicates by content (never by name), similar images and broken files, and sorts them into subfolders (`_duplicates_2_delete`, `similar_to_review`, `errors`). Nothing is ever deleted, only moved; in the GUI choosing a folder starts the analysis at once (it changes nothing) and the “Sort” button then moves the findings; there is also a journal and an undo. The GUI and the console show live gauges for CPU, RAM, GPU and disk, a slider sets how much of the PC TidyFrame may use, and a log viewer explains every decision. Analysis works in stages: cheap checks first, exact checks only for unclear cases. English is the default; use `--lang de` (or the language switch in the GUI) for German folder names and messages.
 
 ```powershell
 tidyframe.exe D:\Photos                     # dry run
