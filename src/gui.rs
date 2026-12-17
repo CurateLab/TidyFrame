@@ -224,9 +224,16 @@ fn stat_tile(ui: &mut egui::Ui, width: f32, value: f32, color: Color32, title: &
             });
         });
     let resp = ui.interact(inner.response.rect, egui::Id::new(("tile", title)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip);
+    let r = inner.response.rect;
     if resp.hovered() {
-        ui.painter().rect_stroke(inner.response.rect, 10.0, Stroke::new(1.5_f32, color), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(r, 10.0, Stroke::new(1.5_f32, color), egui::StrokeKind::Inside);
     }
+    // Ordner-Symbol rechts: zeigt, dass die Kachel anklickbar ist
+    let col = if resp.hovered() { color } else { color.gamma_multiply(0.7) };
+    let c = Pos2::new(r.right() - 20.0, r.center().y);
+    let pt = ui.painter();
+    pt.rect_filled(egui::Rect::from_min_size(Pos2::new(c.x - 8.0, c.y - 6.0), Vec2::new(7.0, 3.0)), 1.0, col);
+    pt.rect_filled(egui::Rect::from_min_size(Pos2::new(c.x - 8.0, c.y - 3.5), Vec2::new(16.0, 10.0)), 2.0, col);
     resp
 }
 
