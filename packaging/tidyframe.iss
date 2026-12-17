@@ -3,7 +3,7 @@
 ; Build: tools\build_installer.bat
 
 #ifndef AppVersion
-  #define AppVersion "0.4.1"
+  #define AppVersion "0.4.2"
 #endif
 #define AppName "TidyFrame"
 #define AppExe "tidyframe.exe"
