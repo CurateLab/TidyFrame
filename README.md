@@ -12,7 +12,7 @@ TidyFrame tidies up a folder of photos (for example an old phone backup) so that
 
 | Finding | How it is recognised | Folder (English / German) |
 |---|---|---|
-| **Exact copies** | Same content byte for byte (BLAKE3 hash), no matter the file name. The best version (largest, oldest) stays, the copies are moved | `_duplicates_2_delete` / `_duplikate_2_delete` |
+| **Exact copies** | Same content byte for byte (BLAKE3 hash), no matter the file name. The oldest file (on a tie the one with the shortest path) stays, the copies are moved | `_duplicates_2_delete` / `_duplikate_2_delete` |
 | **Similar images** | Nearly the same picture (perceptual hash): edited, resized or burst shots | `similar_to_review` / `aehnlich_zum_pruefen` |
 | **Broken files** | The image cannot be decoded | `errors` / `fehler` |
 | **Content groups** (optional) | A local AI model (CLIP) looks at each image and recognises what it shows. Topics such as documents and receipts, screenshots, food, electronics, people, children, animals, vehicles, nature, beach become groups by themselves when enough photos match them. You decide which groups to keep and how they are called | `subjects/<group>` / `motive/<gruppe>` |
