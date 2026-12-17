@@ -72,15 +72,9 @@ pub fn action_button(ui: &mut egui::Ui, enabled: bool, next: bool, text: &str) -
     ui.add_enabled(enabled, b.min_size(egui::vec2(150.0, 30.0)))
 }
 
-/// Action button with the same size as `primary_button`, but quiet: for the step that is not next.
-pub fn secondary_button(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response {
-    ui.add_enabled(
-        enabled,
-        egui::Button::new(egui::RichText::new(text).strong())
-            .fill(Color32::from_rgb(44, 48, 57))
-            .stroke(Stroke::new(1.0_f32, BORDER))
-            .min_size(egui::vec2(120.0, 30.0)),
-    )
+/// A quiet `action_button` (not the next step).
+pub fn action_button_quiet(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response {
+    action_button(ui, enabled, false, text)
 }
 
 /// Large on/off slide switch with a label and ON/OFF text; the whole row is clickable.

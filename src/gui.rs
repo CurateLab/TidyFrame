@@ -856,7 +856,7 @@ impl App {
     fn main_actions(&mut self, ui: &mut egui::Ui, rtl: bool) {
         let l = self.lang;
         if self.running {
-            if theme::secondary_button(ui, true, tr(l, "Abbrechen", "Cancel")).clicked() {
+            if theme::action_button_quiet(ui, true, tr(l, "Abbrechen", "Cancel")).clicked() {
                 self.progress.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
             }
             return;
@@ -874,7 +874,7 @@ impl App {
                 0 => {
                     // The next step is highlighted: Analyze until there is a result, then Sort.
                     let label = tr(l, "Analysieren", "Analyze");
-                    let b = if can_sort { theme::secondary_button(ui, self.folder.is_some(), label) } else { theme::primary_button(ui, self.folder.is_some(), label) };
+                    let b = theme::action_button(ui, self.folder.is_some(), !can_sort, label);
                     if b.on_hover_text(tr(l, "Wählt die Kriterien und sieht alle Bilder an. Verändert nichts.", "Choose the criteria and look at every photo. Changes nothing."))
                         .clicked()
                     {
@@ -884,14 +884,14 @@ impl App {
                 1 => {
                     if let Some(rv) = self.review.as_ref().filter(|_| !self.review_open && can_sort) {
                         let (k, o) = rv.counts();
-                        if theme::secondary_button(ui, true, &format!("{} ({k} / {o})", tr(l, "Prüfen", "Review"))).on_hover_text(tr(l, "Zurück zur Prüfansicht (behalten / aussortiert): jedes Bild markieren.", "Back to the review (kept / sorted out): mark every photo.")).clicked() {
+                        if theme::action_button_quiet(ui, true, &format!("{} ({k} / {o})", tr(l, "Prüfen", "Review"))).on_hover_text(tr(l, "Zurück zur Prüfansicht (behalten / aussortiert): jedes Bild markieren.", "Back to the review (kept / sorted out): mark every photo.")).clicked() {
                             self.review_open = true;
                         }
                     }
                 }
                 _ => {
                     let sort_label = if can_sort { format!("{} ({n})", tr(l, "Sortieren", "Sort")) } else { tr(l, "Sortieren", "Sort").to_string() };
-                    let b = if can_sort { theme::primary_button(ui, true, &sort_label) } else { theme::secondary_button(ui, false, &sort_label) };
+                    let b = theme::action_button(ui, can_sort, true, &sort_label);
                     if b.on_hover_text(tr(l, "Verschiebt die gefundenen Dateien in die Ordner. Es wird nichts gelöscht.", "Moves the findings into the folders. Nothing is deleted.")).clicked() {
                         self.dry_run = false;
                         self.start();
@@ -1068,7 +1068,7 @@ impl App {
             // 4. Repair: undo, move everything back up
             ui.label(egui::RichText::new(tr(l, "ZURÜCK", "UNDO")).small().strong().color(theme::MUTED));
             ui.horizontal_wrapped(|ui| {
-                if theme::secondary_button(ui, !self.running && self.folder.is_some(), tr(l, "Letzten Lauf rückgängig", "Undo last run")).clicked() {
+                if theme::action_button_quiet(ui, !self.running && self.folder.is_some(), tr(l, "Letzten Lauf rückgängig", "Undo last run")).clicked() {
                     let res = execute::undo_last(self.folder.as_ref().unwrap());
                     self.message_ok = res.is_ok();
                     self.message = match res {
@@ -1077,7 +1077,7 @@ impl App {
                     };
                     self.report = None;
                 }
-                if theme::secondary_button(ui, !self.running && self.folder.is_some(), tr(l, "Alles in Root verschieben …", "Move all to root …"))
+                if theme::action_button_quiet(ui, !self.running && self.folder.is_some(), tr(l, "Alles in Root verschieben …", "Move all to root …"))
                     .on_hover_text(tr(l, "Holt alle Fotos und Videos aus allen Unterordnern (auch motive/…, aehnlich_pruefen, eigene Ordner) direkt in diesen Ordner und entfernt danach leere Unterordner. Andere Dateien und versteckte Ordner bleiben. So kann neu sortiert werden. Rückgängig möglich.", "Moves every photo and video from all subfolders (also subjects/…, similar_to_review, your own folders) directly into this folder, then removes empty subfolders (other files and hidden folders stay), so you can sort again from scratch. Can be undone."))
                     .clicked()
                 {
