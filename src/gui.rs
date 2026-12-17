@@ -860,7 +860,8 @@ impl App {
             }
             ui.add_space(4.0);
             if ui
-                .add_enabled(!self.running, egui::Button::new(tr(l, "↺ Standardwerte", "↺ Reset to defaults")))
+                .horizontal(|ui| ui.add_enabled(!self.running, egui::Button::new(tr(l, "↺ Standardwerte", "↺ Reset to defaults"))))
+                .inner
                 .on_hover_text(tr(l, "Setzt Ähnlichkeit, Gruppen, Analysetiefe und die CPU-/RAM-/GPU-Grenzen auf die Standardwerte zurück.", "Sets similarity, groups, analysis depth and the CPU/RAM/GPU limits back to their defaults."))
                 .clicked()
             {
@@ -875,7 +876,9 @@ impl App {
                 let disk = tr(l, "Datenträger", "Disk");
                 let items: [(&str, Option<f32>, Option<f32>); 4] =
                     [("CPU", Some(s.cpu_total), Some(s.cpu_self)), ("RAM", Some(s.ram_total), Some(s.ram_self)), ("GPU", s.gpu, None), (disk, s.disk, None)];
-                let per_row = ((ui.available_width() / 118.0) as usize).clamp(1, 4);
+                // The limit sliders sit right of the gauges, so the chart below gets more height.
+                const SLIDERS: f32 = 300.0;
+                let per_row = (((ui.available_width() - SLIDERS - 16.0) / 116.0) as usize).clamp(1, 4);
                 ui.horizontal_wrapped(|ui| {
                     ui.label(egui::RichText::new(tr(l, "Anzeigen:", "Show:")).small().color(theme::MUTED));
                     for (i, (label, _, _)) in items.iter().enumerate() {
@@ -883,9 +886,15 @@ impl App {
                     }
                 });
                 let items: Vec<_> = items.into_iter().enumerate().filter(|(i, _)| self.chart_show[*i]).collect();
+                ui.horizontal_top(|ui| {
+                // Spread the gauges evenly over the room left of the sliders.
+                let room = ui.available_width() - SLIDERS - 16.0;
+                let cols = per_row.min(items.len().max(1)) as f32;
+                let gap = ((room - cols * 108.0) / cols).clamp(8.0, 80.0);
                 ui.vertical(|ui| {
                     for chunk in items.chunks(per_row) {
                         ui.horizontal_top(|ui| {
+                            ui.spacing_mut().item_spacing.x = gap;
                             for (_i, (label, total, own)) in chunk {
                                 ui.vertical(|ui| {
                                     Self::gauge(ui, label, *total, *own, na);
@@ -894,34 +903,43 @@ impl App {
                         });
                     }
                 });
+                // Sliders sit at the right edge.
+                let rest = ui.available_width() - SLIDERS;
+                if rest > 0.0 {
+                    ui.add_space(rest);
+                }
+                ui.vertical(|ui| {
+                    ui.set_width(SLIDERS);
+                    ui.spacing_mut().slider_width = 190.0;
+                    ui.label(egui::RichText::new(tr(l, "TidyFrame darf verwenden", "TidyFrame may use").to_uppercase()).small().color(theme::MUTED).strong());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("CPU");
+                        if ui.add(egui::Slider::new(&mut self.limit, 1..=100).suffix(" %").trailing_fill(true)).changed() {
+                            self.budget.set_percent(self.limit);
+                            log::info(crate::tr!("CPU-Anteil auf {} % gestellt ({} von {} Kernen)", "CPU share set to {} % ({} of {} cores)", self.limit, self.budget.threads(), self.budget.cores()));
+                        }
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("RAM");
+                        if ui.add(egui::Slider::new(&mut self.ram_limit, 1..=90).suffix(" %").trailing_fill(true)).changed() {
+                            self.budget.set_ram_percent(self.ram_limit);
+                            log::info(crate::tr!("RAM-Limit auf {} % gestellt ({} MB für Bilddaten)", "RAM limit set to {} % ({} MB for image data)", self.ram_limit, self.budget.ram_cap_bytes() / 1_048_576));
+                        }
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("GPU");
+                        if ui.add(egui::Slider::new(&mut self.gpu_limit, 1..=100).suffix(" %").trailing_fill(true)).changed() {
+                            self.budget.set_gpu_percent(self.gpu_limit);
+                            log::info(crate::tr!("GPU-Anteil auf {} % gestellt", "GPU share set to {} %", self.gpu_limit));
+                        }
+                    });
+                    ui.label(egui::RichText::new(tr(l, "GPU-Anteil wirkt bei der KI-Analyse (Inhaltsgruppen)", "GPU share applies to the AI analysis (content groups)")).small().color(theme::MUTED));
+                });
+                });
             }
-            ui.add_space(6.0);
-            ui.label(egui::RichText::new(tr(l, "TidyFrame darf verwenden", "TidyFrame may use").to_uppercase()).small().color(theme::MUTED).strong());
-            ui.horizontal_wrapped(|ui| {
-                ui.label("CPU");
-                if ui.add(egui::Slider::new(&mut self.limit, 1..=100).suffix(" %").trailing_fill(true)).changed() {
-                    self.budget.set_percent(self.limit);
-                    log::info(crate::tr!("CPU-Anteil auf {} % gestellt ({} von {} Kernen)", "CPU share set to {} % ({} of {} cores)", self.limit, self.budget.threads(), self.budget.cores()));
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.label("RAM");
-                if ui.add(egui::Slider::new(&mut self.ram_limit, 1..=90).suffix(" %").trailing_fill(true)).changed() {
-                    self.budget.set_ram_percent(self.ram_limit);
-                    log::info(crate::tr!("RAM-Limit auf {} % gestellt ({} MB für Bilddaten)", "RAM limit set to {} % ({} MB for image data)", self.ram_limit, self.budget.ram_cap_bytes() / 1_048_576));
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.label("GPU");
-                if ui.add(egui::Slider::new(&mut self.gpu_limit, 1..=100).suffix(" %").trailing_fill(true)).changed() {
-                    self.budget.set_gpu_percent(self.gpu_limit);
-                    log::info(crate::tr!("GPU-Anteil auf {} % gestellt", "GPU share set to {} %", self.gpu_limit));
-                }
-            });
-            ui.label(egui::RichText::new(tr(l, "GPU-Anteil wirkt bei der KI-Analyse (Inhaltsgruppen)", "GPU share applies to the AI analysis (content groups)")).small().color(theme::MUTED));
             ui.add_space(8.0);
             ui.label(egui::RichText::new(tr(l, "Verlauf der letzten 5 Minuten", "History of the last 5 minutes").to_uppercase()).small().color(theme::MUTED).strong());
-            let h = (ui.available_height() - 92.0).max(110.0);
+            let h = (ui.available_height() - 40.0).max(180.0);
             big_chart(ui, &self.hist, &mut self.chart_show, ["CPU", "RAM", "GPU", tr(l, "Datenträger", "Disk")], l, h);
         });
     }
