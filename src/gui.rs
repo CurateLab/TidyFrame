@@ -36,6 +36,8 @@ pub struct App {
     hist: [std::collections::VecDeque<f32>; 4],
     report_at: Option<Instant>,
     thumbs: std::collections::HashMap<PathBuf, Option<egui::TextureHandle>>,
+    /// Planned "flatten" moves waiting for confirmation.
+    flat_plan: Option<Vec<crate::flatten::FlatMove>>,
 }
 
 impl App {
@@ -65,6 +67,7 @@ impl App {
             hist: Default::default(),
             report_at: None,
             thumbs: Default::default(),
+            flat_plan: None,
         }
     }
 
@@ -480,8 +483,50 @@ impl App {
                         Ok(n) => format!("{} {}", n, tr(l, "Dateien zurückgeholt", "files restored")),
                         Err(e) => e.to_string(),
                     };
+                    self.report = None;
+                }
+                if ui.add_enabled(!self.running && self.folder.is_some(), egui::Button::new(tr(l, "Alles in den Ordner zurückholen …", "Move everything back up …")))
+                    .on_hover_text(tr(l, "Holt alle Fotos und Videos aus allen Unterordnern (auch motive/…, aehnlich_pruefen, eigene Ordner) direkt in diesen Ordner und entfernt danach leere Unterordner. Andere Dateien und versteckte Ordner bleiben. So kann neu sortiert werden. Rückgängig möglich.", "Moves every photo and video from all subfolders (also subjects/…, similar_to_review, your own folders) directly into this folder, then removes empty subfolders (other files and hidden folders stay), so you can sort again from scratch. Can be undone."))
+                    .clicked()
+                {
+                    let p = crate::flatten::plan(self.folder.as_ref().unwrap());
+                    for m in p.iter().take(200) {
+                        crate::log::info(format!("{} → {}", m.from.display(), m.to.display()));
+                    }
+                    self.flat_plan = Some(p);
                 }
             });
+            if let Some(p) = &self.flat_plan {
+                let n = p.len();
+                ui.horizontal_wrapped(|ui| {
+                    if n == 0 {
+                        ui.label(tr(l, "Keine Dateien in Unterordnern.", "No files in subfolders."));
+                        if ui.button("OK").clicked() {
+                            let removed = crate::flatten::remove_empty_dirs(self.folder.as_ref().unwrap());
+                            self.message = format!("{removed} {}", tr(l, "leere Ordner entfernt", "empty folders removed"));
+                            self.flat_plan = None;
+                        }
+                        return;
+                    }
+                    ui.label(egui::RichText::new(format!("{n} {}", tr(l, "Dateien würden in den Ordner geholt (Liste im Protokoll).", "files would be moved up (list in the log)."))).strong());
+                    if theme::primary_button(ui, true, tr(l, "Jetzt zurückholen", "Move them now")).clicked() {
+                        let plan = self.flat_plan.take().unwrap();
+                        self.message = match crate::flatten::run(self.folder.as_ref().unwrap(), &plan) {
+                            Ok(o) => format!(
+                                "{} {}, {} {}, {} {}",
+                                o.moved, tr(l, "zurückgeholt", "moved up"),
+                                o.skipped, tr(l, "übersprungen", "skipped"),
+                                o.dirs_removed, tr(l, "leere Ordner entfernt", "empty folders removed")
+                            ),
+                            Err(e) => e.to_string(),
+                        };
+                        self.report = None;
+                    }
+                    if ui.button(tr(l, "Abbrechen", "Cancel")).clicked() {
+                        self.flat_plan = None;
+                    }
+                });
+            }
             match &self.folder {
                 Some(p) => ui.label(egui::RichText::new(p.display().to_string()).monospace()),
                 None => ui.label(egui::RichText::new(tr(l, "… oder Ordner hierher ziehen", "… or drop a folder here")).color(theme::MUTED)),

@@ -17,6 +17,7 @@ Offline photo sorter written in Rust. Finds duplicates by **content** (never by 
 - Broken files → `errors`
 - Optionally by subject: people, animals, vehicles, food → `subjects/people`, `subjects/animals`, `subjects/vehicles`, `subjects/food` (local AI model YOLOX-S, offline; images without a clear subject stay where they are)
 - Two steps in the GUI: choosing a folder starts the analysis at once (it changes nothing), “Sort” then moves the findings into the folders. Plus a journal, “Undo last run” and a cache (resumable)
+- “Move everything back up”: pulls every photo and video out of all subfolders into the chosen folder and removes the empty subfolders, to sort again from scratch (other files and hidden folders stay; undo works)
 - Nothing is ever deleted, only moved; size or hash is verified
 - GUI with round gauges for CPU, RAM, GPU (any vendor via Windows counters) and disk, green/yellow/red depending on load; the inner blue part is TidyFrame's share
 - Slider “TidyFrame may use” for CPU (cores, live), RAM (limit for image data loaded at the same time) and GPU (applies to the AI analysis)
@@ -32,6 +33,8 @@ tidyframe.exe                         # GUI
 tidyframe.exe D:\Photos               # dry run: only shows what would happen
 tidyframe.exe D:\Photos --apply       # really move
 tidyframe.exe D:\Photos --undo        # undo the last run
+tidyframe.exe D:\Photos --flatten     # dry run: move all photos/videos from subfolders back up
+tidyframe.exe D:\Photos --flatten --apply  # ... and remove the empty subfolders (undo works)
 tidyframe.exe D:\Photos --by-class    # also detect subjects (dry run; move with --apply)
 tidyframe.exe D:\Photos --limit 50 --lang de --threshold 6 --verbose   # log on stderr
 tidyframe.exe D:\Photos --gui --start # open the GUI and create the plan right away

@@ -23,6 +23,10 @@ struct Args {
     /// Undo the last run / Letzten Lauf rückgängig machen
     #[arg(long)]
     undo: bool,
+    /// Move every photo/video from all subfolders up into the folder and remove empty subfolders (dry run without --apply) /
+    /// Alle Fotos/Videos aus Unterordnern in den Ordner holen, leere Unterordner entfernen (ohne --apply nur Trockenlauf)
+    #[arg(long)]
+    flatten: bool,
     /// Language of folder names and messages: de or en / Sprache: de oder en
     #[arg(long, default_value = "en")]
     lang: String,
@@ -62,6 +66,19 @@ fn main() -> anyhow::Result<()> {
     let root = a.folder.unwrap();
     if a.undo {
         println!("{}", tidyframe::tr!("{} Dateien zurückgeholt", "{} files restored", execute::undo_last(&root)?));
+        return Ok(());
+    }
+    if a.flatten {
+        let moves = tidyframe::flatten::plan(&root);
+        for m in &moves {
+            println!("{} → {}", m.from.display(), m.to.display());
+        }
+        if !a.apply {
+            println!("{}", tidyframe::tr!("Trockenlauf: {} Dateien würden in den Ordner geholt (mit --apply ausführen)", "Dry run: {} files would be moved up (run with --apply)", moves.len()));
+            return Ok(());
+        }
+        let o = tidyframe::flatten::run(&root, &moves)?;
+        println!("{}", tidyframe::tr!("{} verschoben, {} übersprungen, {} leere Ordner entfernt", "{} moved, {} skipped, {} empty folders removed", o.moved, o.skipped, o.dirs_removed));
         return Ok(());
     }
     let mut cfg = Config::new(root);

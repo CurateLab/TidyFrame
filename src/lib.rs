@@ -3,6 +3,7 @@ pub mod classify;
 pub mod cli;
 pub mod config;
 pub mod execute;
+pub mod flatten;
 pub mod gui;
 pub mod hashing;
 pub mod log;

@@ -13,7 +13,7 @@ pub struct JournalEntry {
     pub to: PathBuf,
 }
 
-fn free_name(dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
+pub(crate) fn free_name(dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
     let first = dir.join(name);
     if !first.exists() {
         return first;
@@ -35,7 +35,7 @@ fn free_name(dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
 }
 
 /// Moves with a size check; across drives, copies with a hash check.
-fn move_verified(from: &Path, to: &Path) -> Result<()> {
+pub(crate) fn move_verified(from: &Path, to: &Path) -> Result<()> {
     let size = fs::metadata(from)?.len();
     if fs::rename(from, to).is_ok() {
         if fs::metadata(to)?.len() != size {
@@ -61,12 +61,22 @@ pub fn target_dir(root: &Path, lang: Lang, m: &PlannedMove) -> PathBuf {
 }
 
 /// Executes the plan and writes a journal. Returns the moves actually made.
-pub fn run(root: &Path, lang: Lang, moves: &[PlannedMove], mut on_step: impl FnMut(usize, &Path)) -> Result<Vec<JournalEntry>> {
+/// Creates a new journal file below `root/.tidyframe`; never overwrites an existing one.
+pub(crate) fn new_journal(root: &Path) -> Result<fs::File> {
     let state = root.join(STATE_DIR);
     fs::create_dir_all(&state)?;
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
-    let jpath = state.join(format!("journal-{stamp}.jsonl"));
-    let mut jf = fs::File::create(&jpath)?;
+    let mut stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
+    loop {
+        let jpath = state.join(format!("journal-{stamp}.jsonl"));
+        if !jpath.exists() && !jpath.with_extension("undone").exists() {
+            return Ok(fs::File::create(&jpath)?);
+        }
+        stamp += 1;
+    }
+}
+
+pub fn run(root: &Path, lang: Lang, moves: &[PlannedMove], mut on_step: impl FnMut(usize, &Path)) -> Result<Vec<JournalEntry>> {
+    let mut jf = new_journal(root)?;
     let mut done = Vec::new();
     for (i, m) in moves.iter().enumerate() {
         on_step(i, &m.from);
