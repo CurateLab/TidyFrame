@@ -22,7 +22,7 @@ Offline-Foto-Sortierer in Rust. Findet Duplikate nach **Inhalt** (nie nach Namen
 - Protokoll-Fenster: jede Entscheidung mit Grund, filterbar, kopier- und speicherbar; zusätzlich `.tidyframe/log.txt` im Ordner
 - Deutsch/Englisch (Oberfläche und Ordnernamen)
 
-Geplant für v0.2: Personenerkennung (YOLO), Themen per CLIP, HEIC, GPU über ONNX Runtime, Installer. Siehe [Fahrplan](docs/ROADMAP.md).
+Geplant für v0.2: Personenerkennung (YOLO), Themen per CLIP, HEIC, GPU über ONNX Runtime. Siehe [Fahrplan](docs/ROADMAP.md).
 
 ## Benutzung
 
@@ -48,6 +48,10 @@ tidyframe.exe D:\Photos --lang en            # dry run
 tidyframe.exe D:\Photos --lang en --apply    # really move
 tidyframe.exe D:\Photos --undo               # undo the last run
 ```
+
+## Installer
+
+Der Installer (Inno Setup, ohne Administratorrechte, Deutsch und Englisch) liegt im Release als `TidyFrame-Setup-<Version>.exe`. Selbst bauen: `tools\build_installer.bat` (braucht [Inno Setup 6](https://jrsoftware.org/isinfo.php) und Python mit Pillow für die Grafiken).
 
 ## Bauen
 
