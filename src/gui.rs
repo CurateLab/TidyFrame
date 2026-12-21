@@ -785,8 +785,12 @@ impl eframe::App for App {
                         theme::pill(ui, theme::ACCENT, stage);
                     } else if let Some(rep) = &app.report {
                         // Say clearly what is done and what is still open.
-                        if rep.dry_run && !rep.moves.is_empty() {
-                            theme::badge(ui, Color32::from_rgb(240, 190, 70), &format!("{} · {} {}", tr(l, "Analyse fertig – noch nichts verschoben", "Analysis done – nothing moved yet"), rep.moves.len(), tr(l, "bereit zum Sortieren", "ready to sort")));
+                        // Same count as on the Sort button: without groups the user unticked.
+                        let n = app.planned_count();
+                        if rep.dry_run && n > 0 {
+                            theme::badge(ui, Color32::from_rgb(240, 190, 70), &format!("{} · {} {}", tr(l, "Analyse fertig – noch nichts verschoben", "Analysis done – nothing moved yet"), n, tr(l, "bereit zum Sortieren", "ready to sort")));
+                        } else if rep.dry_run && !rep.moves.is_empty() {
+                            theme::badge(ui, Color32::from_rgb(240, 190, 70), tr(l, "Analyse fertig – nichts ausgewählt", "Analysis done – nothing selected"));
                         } else if rep.dry_run {
                             theme::badge(ui, Color32::from_rgb(60, 190, 90), tr(l, "Analyse fertig – nichts zu sortieren", "Analysis done – nothing to sort"));
                         } else {
