@@ -1,4 +1,4 @@
-use crate::config::{Lang, STATE_DIR};
+use crate::config::{Bucket, Lang, STATE_DIR};
 use crate::log;
 use crate::plan::PlannedMove;
 use anyhow::{bail, Context, Result};
@@ -54,10 +54,15 @@ pub(crate) fn move_verified(from: &Path, to: &Path) -> Result<()> {
 }
 
 /// Target folder of a move: the bucket folder plus the file's subfolder below `root`,
-/// so `root/102APPLE/IMG.JPG` goes to `root/similar_to_review/102APPLE/IMG.JPG`.
+/// so `root/102APPLE/IMG.JPG` goes to `root/errors/102APPLE/IMG.JPG`.
+/// Similar images and content groups are flat: every file lies directly in `similar_to_review`
+/// or `subjects/<group>`, so they can be looked through in one go.
 pub fn target_dir(root: &Path, lang: Lang, m: &PlannedMove) -> PathBuf {
     let sub = m.from.parent().and_then(|p| p.strip_prefix(root).ok()).unwrap_or(Path::new(""));
     let base = root.join(m.bucket.rel(lang));
+    if m.bucket == Bucket::Similar || m.bucket.is_subject() {
+        return m.group.as_ref().map(|g| base.join(g)).unwrap_or(base);
+    }
     match &m.group {
         Some(g) => base.join(g).join(sub),
         None => base.join(sub),
@@ -101,7 +106,8 @@ pub fn run(root: &Path, lang: Lang, moves: &[PlannedMove], mut on_step: impl FnM
     Ok(done)
 }
 
-/// Undoes the last run. Returns the number of restored files.
+/// Undoes the last run. Returns the number of restored files. Folders below `root` that the
+/// restored files leave empty are removed (`remove_dir` never removes a folder with content).
 pub fn undo_last(root: &Path) -> Result<usize> {
     let state = root.join(STATE_DIR);
     let mut js: Vec<PathBuf> = fs::read_dir(&state)
@@ -123,6 +129,13 @@ pub fn undo_last(root: &Path) -> Result<usize> {
             if move_verified(&e.to, &e.from).is_ok() {
                 log::info(crate::tr!("Zurückgeholt: {} → {}", "Restored: {} → {}", e.to.display(), e.from.display()));
                 n += 1;
+                let mut dir = e.to.parent();
+                while let Some(d) = dir.filter(|d| *d != root && d.starts_with(root)) {
+                    if fs::remove_dir(d).is_err() {
+                        break;
+                    }
+                    dir = d.parent();
+                }
             }
         }
     }
@@ -133,18 +146,17 @@ pub fn undo_last(root: &Path) -> Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Bucket;
 
     #[test]
     fn target_keeps_subfolders() {
         let root = Path::new("R");
-        let mv = |from: PathBuf| PlannedMove { from, bucket: Bucket::Similar, keep: None, group: None };
+        let mv = |from: PathBuf| PlannedMove { from, bucket: Bucket::Errors, keep: None, group: None };
         let deep = mv(root.join("102APPLE").join("a").join("IMG_1.JPG"));
-        assert_eq!(target_dir(root, Lang::En, &deep), root.join("similar_to_review").join("102APPLE").join("a"));
+        assert_eq!(target_dir(root, Lang::En, &deep), root.join("errors").join("102APPLE").join("a"));
         let top = mv(root.join("IMG_2.JPG"));
-        assert_eq!(target_dir(root, Lang::En, &top), root.join("similar_to_review"));
+        assert_eq!(target_dir(root, Lang::En, &top), root.join("errors"));
         let subj = PlannedMove { from: root.join("x").join("p.jpg"), bucket: Bucket::Subjects, keep: None, group: Some("platine".into()) };
-        assert_eq!(target_dir(root, Lang::De, &subj), root.join("motive").join("platine").join("x"));
+        assert_eq!(target_dir(root, Lang::De, &subj), root.join("motive").join("platine"), "content groups are flat");
     }
 
     #[test]
@@ -154,11 +166,34 @@ mod tests {
         fs::create_dir_all(r.join("102APPLE")).unwrap();
         let f = r.join("102APPLE").join("IMG_1.JPG");
         fs::write(&f, b"x").unwrap();
-        let moves = [PlannedMove { from: f.clone(), bucket: Bucket::Similar, keep: None, group: None }];
+        let moves = [PlannedMove { from: f.clone(), bucket: Bucket::Errors, keep: None, group: None }];
         let done = run(r, Lang::En, &moves, |_, _| {}).unwrap();
-        assert_eq!(done[0].to, r.join("similar_to_review").join("102APPLE").join("IMG_1.JPG"));
+        assert_eq!(done[0].to, r.join("errors").join("102APPLE").join("IMG_1.JPG"));
         assert!(!f.exists());
         assert_eq!(undo_last(r).unwrap(), 1);
         assert!(f.exists());
+        assert!(!r.join("errors").exists(), "folders left empty are removed");
+    }
+
+    #[test]
+    fn similar_images_lie_flat_and_clashes_keep_both() {
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        let from = [r.join("x").join("IMG.JPG"), r.join("y").join("deep").join("IMG.JPG")];
+        for (k, f) in from.iter().enumerate() {
+            fs::create_dir_all(f.parent().unwrap()).unwrap();
+            fs::write(f, [k as u8]).unwrap();
+        }
+        let moves = from.clone().map(|from| PlannedMove { from, bucket: Bucket::Similar, keep: None, group: None });
+        run(r, Lang::En, &moves, |_, _| {}).unwrap();
+        let sim = r.join("similar_to_review");
+        assert_eq!(fs::read(sim.join("IMG.JPG")).unwrap(), [0]);
+        assert_eq!(fs::read(sim.join("IMG_1.JPG")).unwrap(), [1]);
+        // A file of the user's own in the folder: undo keeps it and the folder.
+        fs::write(sim.join("own.txt"), b"t").unwrap();
+        assert_eq!(undo_last(r).unwrap(), 2);
+        assert_eq!(fs::read(&from[0]).unwrap(), [0]);
+        assert_eq!(fs::read(&from[1]).unwrap(), [1]);
+        assert!(sim.join("own.txt").exists());
     }
 }

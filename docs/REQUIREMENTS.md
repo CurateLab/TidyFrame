@@ -22,7 +22,7 @@ Priority: **M** = must (v0.1), **S** = should (v0.2), **K** = could (later).
 | A-01 | Folder path as CLI parameter | M |
 | A-02 | Folder via drag and drop onto the window and onto the EXE | M |
 | A-03 | Folder selection dialog in the GUI | M |
-| A-04 | In-place sorting into subfolders of the chosen folder; the original subfolder structure is kept below each target folder | M |
+| A-04 | In-place sorting into subfolders of the chosen folder; the original subfolder structure is kept below each target folder, except for similar images and content groups, which lie flat in one folder each | M |
 | A-05 | Recursive reading of images; own target folders and `.tidyframe` are skipped | M |
 | A-06 | Watch mode: monitor an inbox folder and sort new images automatically | K |
 

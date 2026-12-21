@@ -367,17 +367,12 @@ impl Review {
         let mut rot: Option<u8> = None;
         ctx.input_mut(|i| {
             let m = egui::Modifiers::NONE;
-            if i.consume_key(m, Key::ArrowRight) {
+            // Down and up go photo by photo as well: a whole row at once skipped the photo beside.
+            if i.consume_key(m, Key::ArrowRight) || i.consume_key(m, Key::ArrowDown) {
                 step = Some(1);
             }
-            if i.consume_key(m, Key::ArrowLeft) {
+            if i.consume_key(m, Key::ArrowLeft) || i.consume_key(m, Key::ArrowUp) {
                 step = Some(-1);
-            }
-            if i.consume_key(m, Key::ArrowDown) {
-                step = Some(cols as isize);
-            }
-            if i.consume_key(m, Key::ArrowUp) {
-                step = Some(-(cols as isize));
             }
             if i.consume_key(m, Key::PageDown) {
                 step = Some(10 * cols as isize);

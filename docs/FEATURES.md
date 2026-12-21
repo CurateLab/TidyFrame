@@ -12,7 +12,7 @@ Status: ✅ available (v0.2) · 🔜 planned v0.3 · 💡 idea
 | Slider “share for TidyFrame” in percent | ✅ | controls threads and batch size, can be changed live |
 | Stage cascade: rough and fast first, finer only when unclear | ✅ | see architecture |
 | Exact duplicates (BLAKE3) | ✅ | full hash only for hits from the quick check |
-| Similar images (perceptual hash, adjustable threshold) | ✅ | 0.4.0: every pair confirmed by the fine hash, no chains, one folder per original, flat images excluded |
+| Similar images (perceptual hash, adjustable threshold) | ✅ | 0.4.0: every pair confirmed by the fine hash, no chains, flat images excluded; since 0.4.5 all in one folder without subfolders |
 | Detect broken files | ✅ | |
 | Dry run, journal, undo | ✅ | |
 | Move all to root (flatten subfolders, remove empty ones) | ✅ | 0.2.2 |
@@ -38,7 +38,7 @@ Status: ✅ available (v0.2) · 🔜 planned v0.3 · 💡 idea
 | Purpose | English (default) | German (`--lang de`) |
 |---------|-------------------|----------------------|
 | Exact duplicates, safe to delete | `_duplicates_2_delete` | `_duplikate_2_delete` |
-| Similar, review yourself (one folder per original) | `similar_to_review/<original>` | `aehnlich_zum_pruefen/<original>` |
+| Similar, review yourself (all in one folder, no subfolders) | `similar_to_review` | `aehnlich_zum_pruefen` |
 | Broken | `errors` | `fehler` |
 | Unusable (culling), by reason | `rejected/blurred`, `rejected/shaken`, `rejected/too_dark`, `rejected/too_bright`, `rejected/misfire`, `rejected/by_hand` | `aussortiert/unscharf`, `aussortiert/verwackelt`, `aussortiert/zu_dunkel`, `aussortiert/zu_hell`, `aussortiert/fehlausloesung`, `aussortiert/manuell` |
 | Kept after the review | `selected` | `verwendet` |
