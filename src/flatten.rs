@@ -123,6 +123,28 @@ mod tests {
     use crate::config::STATE_DIR;
     use std::fs;
 
+    /// Sorted by TidyFrame or by hand before: everything ends up flat in the chosen folder.
+    #[test]
+    fn flatten_after_a_sort_run_and_own_folders() {
+        use crate::{config::{Bucket, Lang}, plan::PlannedMove};
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        fs::create_dir_all(r.join("own/2026")).unwrap();
+        for n in ["a.NEF", "b.NEF", "c.NEF", "own/2026/d.NEF"] {
+            fs::write(r.join(n), n.as_bytes()).unwrap();
+        }
+        let mv = |n: &str, bucket, group: Option<&str>| PlannedMove { from: r.join(n), bucket, keep: None, group: group.map(String::from) };
+        let moves = [mv("a.NEF", Bucket::Similar, None), mv("b.NEF", Bucket::Subjects, Some("beach")), mv("c.NEF", Bucket::Rejected, Some("blurred"))];
+        crate::execute::run(r, Lang::En, &moves, |_, _| {}).unwrap();
+        let o = run(r, &plan(r)).unwrap();
+        assert_eq!((o.moved, o.skipped), (4, 0));
+        for n in ["a.NEF", "b.NEF", "c.NEF", "d.NEF"] {
+            assert!(r.join(n).exists(), "{n}");
+        }
+        let dirs: Vec<_> = fs::read_dir(r).unwrap().flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name()).collect();
+        assert_eq!(dirs, [STATE_DIR], "no folders left");
+    }
+
     #[test]
     fn flatten_moves_up_renames_clashes_removes_empty_and_undoes() {
         let d = tempfile::tempdir().unwrap();
@@ -155,6 +177,7 @@ mod tests {
         assert!(r.join(STATE_DIR).join("cache.json").exists());
 
         assert_eq!(crate::execute::undo_last(r).unwrap(), 3);
+        assert!(r.join("IMG.JPG").exists(), "undo never removes the chosen folder's own files");
         assert_eq!(fs::read(r.join("a/b/IMG.JPG")).unwrap(), b"ab");
         assert_eq!(fs::read(r.join("c/IMG.JPG")).unwrap(), b"c");
         assert_eq!(fs::read(r.join("IMG.JPG")).unwrap(), b"root");

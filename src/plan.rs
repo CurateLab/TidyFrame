@@ -13,8 +13,8 @@ pub struct PlannedMove {
     pub bucket: Bucket,
     /// The original that is kept (not for errors).
     pub keep: Option<PathBuf>,
-    /// Subfolder below the bucket: the content group (`subjects/<group>`) or, for similar
-    /// images, the original's name (`similar_to_review/<original>`), so each set can be reviewed.
+    /// Subfolder below the bucket: the content group (`subjects/<group>`) or the reason
+    /// (`rejected/<reason>`). Similar images have none, they lie side by side in one folder.
     pub group: Option<String>,
 }
 
@@ -26,12 +26,6 @@ pub struct Item<'a> {
 /// Picks the original in a group: oldest modification time, then shortest path, then path.
 fn better(a: &Item, b: &Item) -> bool {
     file_better(a.file, b.file)
-}
-
-/// Folder name of a similar set: the original's file name without extension (e.g. `IMG_8517`).
-fn set_name(original: &std::path::Path) -> String {
-    let stem = original.file_stem().map(|s| s.to_string_lossy().trim_end_matches('.').to_string()).unwrap_or_default();
-    if stem.is_empty() { "set".into() } else { stem }
 }
 
 pub fn file_better(a: &FileEntry, b: &FileEntry) -> bool {
@@ -204,7 +198,7 @@ pub fn build_with(items: &[Item], threshold: u32, fine: FineHashes, rejected: &H
                 from: items[cand[b]].file.path.clone(),
                 bucket: Bucket::Similar,
                 keep: Some(items[cand[a]].file.path.clone()),
-                group: Some(set_name(&items[cand[a]].file.path)),
+                group: None,
             });
         }
     }
@@ -304,7 +298,7 @@ mod tests {
     }
 
     #[test]
-    fn no_chains_and_one_folder_per_original() {
+    fn no_chains_and_no_folder_per_original() {
         // Neighbours are similar (coarse 3 bits, fine 20 bits apart), but every second step is not
         // (fine 40 > 24). Before, all five ended up in one group.
         let bits = |n: u32| if n == 0 { 0 } else { (1u64 << n) - 1 };
@@ -324,6 +318,6 @@ mod tests {
         assert_eq!(keep("d.jpg"), Some(PathBuf::from("c.jpg")));
         assert_eq!(keep("e.jpg"), None);
         let b = m.iter().find(|x| x.from == std::path::Path::new("b.jpg")).unwrap();
-        assert_eq!(b.group.as_deref(), Some("a"), "similar set folder named after the original");
+        assert_eq!(b.group, None, "similar images share one flat folder");
     }
 }

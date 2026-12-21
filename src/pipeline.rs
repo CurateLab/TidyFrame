@@ -87,6 +87,8 @@ pub struct Report {
     pub scanned: usize,
     pub moves: Vec<PlannedMove>,
     pub applied: usize,
+    /// Where each moved file lies now (old path → new path); empty in a dry run.
+    pub placed: HashMap<std::path::PathBuf, std::path::PathBuf>,
     pub dry_run: bool,
     /// Content groups were searched and planned.
     pub by_class: bool,
@@ -448,7 +450,7 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
     log::info(crate::tr!("Plan fertig: {} Verschiebungen bei {} Bildern", "Plan ready: {} moves among {} images", moves.len(), files.len()));
 
     drop(why_cull);
-    let mut report = Report { scanned: files.len(), moves, applied: 0, dry_run: cfg.dry_run, by_class: cfg.by_class, groups: found, cull: cfg.cull, review };
+    let mut report = Report { scanned: files.len(), moves, applied: 0, placed: HashMap::new(), dry_run: cfg.dry_run, by_class: cfg.by_class, groups: found, cull: cfg.cull, review };
     if !cfg.dry_run {
         progress.begin(Step::Move, report.moves.len());
         let applied = execute::run(&cfg.root, cfg.lang, &report.moves, |i, p| {
@@ -457,6 +459,7 @@ pub fn run(cfg: &Config, budget: &Budget, progress: &Arc<Progress>) -> Result<Re
         })?;
         report.applied = applied.len();
         log::info(crate::tr!("Verschoben: {} Dateien (Journal in .tidyframe)", "Moved: {} files (journal in .tidyframe)", applied.len()));
+        report.placed = applied.into_iter().map(|e| (e.from, e.to)).collect();
     } else {
         log::info(crate::tr!("Trockenlauf: nichts verschoben", "Dry run: nothing moved"));
     }
@@ -480,7 +483,7 @@ pub fn apply(cfg: &Config, moves: Vec<PlannedMove>, scanned: usize, groups: Vec<
     })?;
     log::info(crate::tr!("Verschoben: {} Dateien (Journal in .tidyframe)", "Moved: {} files (journal in .tidyframe)", applied.len()));
     progress.begin(Step::Done, 0);
-    Ok(Report { scanned, moves, applied: applied.len(), dry_run: false, by_class: cfg.by_class, groups, cull: cfg.cull, review: Vec::new() })
+    Ok(Report { scanned, moves, applied: applied.len(), placed: applied.into_iter().map(|e| (e.from, e.to)).collect(), dry_run: false, by_class: cfg.by_class, groups, cull: cfg.cull, review: Vec::new() })
 }
 
 /// Stage 5: content fingerprints for the images that would otherwise stay (originals and unique
@@ -672,6 +675,7 @@ mod tests {
         let rep = apply(&cfg, moves, 2, Vec::new(), &Arc::new(Progress::default())).unwrap();
         assert_eq!((rep.applied, rep.dry_run, rep.scanned), (1, false, 2));
         assert!(r.join("subjects").join("docs").join("a.png").exists() && r.join("b.png").exists());
+        assert_eq!(rep.placed.get(&r.join("a.png")), Some(&r.join("subjects").join("docs").join("a.png")));
         assert_eq!(execute::undo_last(r).unwrap(), 1);
     }
 

@@ -135,6 +135,16 @@ impl App {
         self.message_ok = false;
     }
 
+    /// After the files went back (undo, move all to root): nothing of the old result is valid.
+    fn forget_result(&mut self) {
+        self.report = None;
+        self.review = None;
+        self.review_open = false;
+        self.group_choice.clear();
+        self.thumbs.clear();
+        self.flat_plan = None;
+    }
+
     fn start(&mut self) {
         let Some(root) = self.folder.clone() else { return };
         let mut cfg = Config::new(root);
@@ -1133,7 +1143,7 @@ impl App {
                         Ok(n) => format!("{} {}", n, tr(l, "Dateien zurückgeholt", "files restored")),
                         Err(e) => e.to_string(),
                     };
-                    self.report = None;
+                    self.forget_result();
                 }
                 if theme::action_button_quiet(ui, !self.running && self.folder.is_some(), tr(l, "Alles in Root verschieben …", "Move all to root …"))
                     .on_hover_text(tr(l, "Holt alle Fotos und Videos aus allen Unterordnern (auch motive/…, aehnlich_pruefen, eigene Ordner) direkt in diesen Ordner und entfernt danach leere Unterordner. Andere Dateien und versteckte Ordner bleiben. So kann neu sortiert werden. Rückgängig möglich.", "Moves every photo and video from all subfolders (also subjects/…, similar_to_review, your own folders) directly into this folder, then removes empty subfolders (other files and hidden folders stay), so you can sort again from scratch. Can be undone."))
@@ -1173,7 +1183,7 @@ impl App {
                             ),
                             Err(e) => e.to_string(),
                         };
-                        self.report = None;
+                        self.forget_result();
                     }
                     if ui.button(tr(l, "Abbrechen", "Cancel")).clicked() {
                         self.flat_plan = None;
@@ -1368,8 +1378,10 @@ impl App {
             *budget -= 1;
             // hashing::load reads camera RAW files (NEF …) through their embedded preview;
             // image::open could not, so every RAW showed only "…". Turned upright by EXIF.
-            let tex = crate::hashing::load(path).ok().map(|img| {
-                let t = crate::hashing::upright(img.thumbnail(240, 240), crate::hashing::orientation(path)).to_rgba8();
+            // After sorting the file lies somewhere else than the report's path says.
+            let file = self.report.as_ref().and_then(|r| r.placed.get(path)).unwrap_or(path);
+            let tex = crate::hashing::load(file).ok().map(|img| {
+                let t = crate::hashing::upright(img.thumbnail(240, 240), crate::hashing::orientation(file)).to_rgba8();
                 let size = [t.width() as usize, t.height() as usize];
                 ctx.load_texture(path.to_string_lossy(), egui::ColorImage::from_rgba_unmultiplied(size, t.as_raw()), Default::default())
             });
