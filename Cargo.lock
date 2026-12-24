@@ -3529,6 +3529,7 @@ dependencies = [
  "image",
  "nvml-wrapper",
  "ort",
+ "raw-window-handle",
  "rayon",
  "rfd",
  "serde",
