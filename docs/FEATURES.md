@@ -27,6 +27,7 @@ Status: ✅ available (v0.2) · 🔜 planned v0.3 · 💡 idea
 | HEIC decoding without the Windows extension | 🔜 | until then only hash duplicates |
 | GPU inference (DirectML, any vendor; CPU fallback) | ✅ | 0.2.5; the AI stage about 5× faster on a GTX 1060 |
 | Check for updates (only on click) and one-click install (SHA-256 checked, silent setup, restart) | ✅ | 0.3.1; `--check-update`; source: public repo TidyFrame-releases |
+| Window opens completely inside the display (13 to 27 inch), content in proportion, back into view after a display change | ✅ | Windows only |
 | Program icon embedded in the EXE, version in the title and `--version` | ✅ | 0.3.1 |
 | Analysis depth for content groups (fast / normal / thorough), person before place | ✅ | 0.4.0; `--detail 1..3`, GUI slider |
 | Timeline from folder to review, clickable chart legend, reset to defaults, next step highlighted | ✅ | 0.4.0 |

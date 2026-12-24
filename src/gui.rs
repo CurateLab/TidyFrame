@@ -9,9 +9,17 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// Size of the window on a display with room enough; the contents were laid out for it.
+pub(crate) const SIZE: [f32; 2] = [1000.0, 640.0];
+/// Smallest size of the window; the title bar comes on top.
+pub(crate) const LEAST_SIZE: [f32; 2] = [360.0, 480.0];
+
 type Shared = Arc<Mutex<Option<Result<Report, String>>>>;
 
 pub struct App {
+    /// Keeps the window on the display.
+    #[cfg(windows)]
+    fit: Option<crate::window_fit::ScreenFit>,
     folder: Option<PathBuf>,
     dry_run: bool,
     lang: Lang,
@@ -75,6 +83,8 @@ pub struct App {
 impl App {
     pub fn new(folder: Option<PathBuf>) -> Self {
         App {
+            #[cfg(windows)]
+            fit: None,
             folder,
             dry_run: true,
             lang: Lang::En,
@@ -720,6 +730,10 @@ fn load_color(pct: f32) -> Color32 {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _f: &mut eframe::Frame) {
+        #[cfg(windows)]
+        if let Some(f) = self.fit.as_mut() {
+            f.update(ctx);
+        }
         crate::config::set_lang(self.lang);
         self.poll_update_check(ctx);
         if self.last_sample.elapsed() > Duration::from_millis(1000) {
@@ -1648,13 +1662,13 @@ impl App {
 pub fn run(folder: Option<PathBuf>, autostart: bool, by_class: bool, cull: bool, lang: Lang) -> eframe::Result<()> {
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1000.0, 640.0])
-            .with_min_inner_size([360.0, 480.0])
+            .with_inner_size(SIZE)
+            .with_min_inner_size(LEAST_SIZE)
             .with_drag_and_drop(true)
             .with_icon(window_icon()),
         ..Default::default()
     };
-    eframe::run_native(concat!("TidyFrame ", env!("CARGO_PKG_VERSION")), opts, Box::new(move |cc| { crate::theme::apply(&cc.egui_ctx); Ok(Box::new({ let mut a = App::new(folder.clone()); a.autostart = autostart; a.by_class |= by_class; if autostart { a.cull = cull } else { a.cull |= cull }; a.lang = lang; a })) }))
+    eframe::run_native(concat!("TidyFrame ", env!("CARGO_PKG_VERSION")), opts, Box::new(move |cc| { crate::theme::apply(&cc.egui_ctx); Ok(Box::new({ let mut a = App::new(folder.clone()); #[cfg(windows)] { a.fit = crate::window_fit::ScreenFit::new(cc); } a.autostart = autostart; a.by_class |= by_class; if autostart { a.cull = cull } else { a.cull |= cull }; a.lang = lang; a })) }))
 }
 
 /// Window and taskbar icon (the same file that is embedded into the EXE).
