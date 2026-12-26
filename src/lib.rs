@@ -18,3 +18,5 @@ pub mod review;
 pub mod theme;
 pub mod scan;
 pub mod update;
+#[cfg(windows)]
+mod window_fit;

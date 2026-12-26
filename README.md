@@ -48,6 +48,7 @@ More tools:
 - Log viewer: every decision with its reason, filterable, can be copied and saved; additionally `.tidyframe/log.txt` in the folder.
 - English and German (UI and folder names); switch with EN/DE or `--lang de`.
 - Command line with a live dashboard for scripts.
+- The window opens completely visible on displays from 13 to 27 inch, its content scales in proportion, and it comes back into view after a display change (Windows).
 - Version shown in the title; the program icon is embedded in the EXE.
 
 Planned: HEIC (iPhone photos in HEIC format stay where they are for now). See the [roadmap](docs/ROADMAP.md).
