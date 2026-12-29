@@ -18,6 +18,7 @@ Status: ✅ available (v0.2) · 🔜 planned v0.3 · 💡 idea
 | Move all to root (flatten subfolders, remove empty ones) | ✅ | 0.2.2 |
 | Hash cache, resumable | ✅ | `.tidyframe/` in the target folder |
 | English/German (UI and folder names) | ✅ | |
+| Light (default), dark or like Windows, six colour themes; the photo area of the review stays dark | ✅ | button “Appearance”, kept in `%APPDATA%\TidyFrame\appearance.json` |
 | Automatic content groups (CLIP via ONNX Runtime), chosen and renamed in a dialog after the analysis | ✅ | 0.3.0; `--by-class` / GUI switch; the model ships with the installer, not in the repo |
 | Sort out unusable photos (culling): blurred (sharpest region, so bokeh stays), shaken (directional smear), badly under-/overexposed, misfires; criteria and strictness selectable, reason and measured value in the log | ✅ | 0.4.0; `--cull`, `--cull-level`, `--cull-only`; dialog before the analysis |
 | Review view: tiles plus a large view, green tick / red cross per photo, J/Y keep, N sort out, Space toggle (all go on to the next photo; 0.4.1), arrow keys, Ctrl + wheel zoom up to full resolution, H/D view brighter/darker (display only), threshold sliders that re-judge at once (manual marks stay), photos upright; “Finish review” moves into `verwendet` / `aussortiert/<grund>` | ✅ | 0.4.0; images decoded in the background, small previews cached in `.tidyframe/thumbs` |

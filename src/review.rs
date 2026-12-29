@@ -23,6 +23,7 @@ const TILE_W: f32 = 150.0;
 const TILE_H: f32 = 140.0;
 const GAP: f32 = 8.0;
 
+// On photos, the same in every theme.
 const GREEN: Color32 = Color32::from_rgb(60, 190, 90);
 const RED: Color32 = Color32::from_rgb(225, 70, 70);
 
@@ -209,7 +210,7 @@ impl Review {
         // whatever the length of its texts.
         ui.set_width(TUNE_W);
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(tr("Strenge", "Strictness")).color(theme::MUTED));
+            ui.label(egui::RichText::new(tr("Strenge", "Strictness")).color(theme::muted()));
             for (lv, name) in [(1u8, tr("locker", "loose")), (2, tr("normal", "normal")), (3, tr("streng", "strict"))] {
                 if ui.add_sized([72.0, 24.0], egui::Button::new(name)).on_hover_text(tr("Alle Schwellen auf diese Strenge setzen", "Set every threshold to this strictness")).clicked() {
                     self.settings = self.settings.with_strictness(lv);
@@ -229,11 +230,11 @@ impl Review {
         ui.add_space(4.0);
         let s = &mut self.settings;
         let head = |ui: &mut egui::Ui, t: &str, w: f32| {
-            ui.add_sized([w, 16.0], egui::Label::new(egui::RichText::new(t).small().strong().color(theme::MUTED)));
+            ui.add_sized([w, 16.0], egui::Label::new(egui::RichText::new(t).small().strong().color(theme::muted())));
         };
         egui::Grid::new("tune").num_columns(5).spacing([10.0, 8.0]).show(ui, |ui| {
-            ui.label(egui::RichText::new(tr("KRITERIUM", "CRITERION")).small().strong().color(theme::MUTED));
-            ui.label(egui::RichText::new(tr("UNBRAUCHBAR, WENN", "UNUSABLE WHEN")).small().strong().color(theme::MUTED));
+            ui.label(egui::RichText::new(tr("KRITERIUM", "CRITERION")).small().strong().color(theme::muted()));
+            ui.label(egui::RichText::new(tr("UNBRAUCHBAR, WENN", "UNUSABLE WHEN")).small().strong().color(theme::muted()));
             ui.label("");
             head(ui, tr("SCHWELLE", "THRESHOLD"), VAL_W);
             head(ui, tr("DIESES BILD", "THIS PHOTO"), THIS_W);
@@ -269,7 +270,7 @@ impl Review {
         });
         ui.add_space(4.0);
         ui.separator();
-        ui.add(egui::Label::new(egui::RichText::new(tr("Änderungen wirken sofort. Von Hand markierte Bilder (J/Y/N, Klick) behalten deine Wahl. Die Schwellen gelten auch für die nächste Analyse.", "Changes apply at once. Photos you marked by hand (J/Y/N, click) keep your choice. The thresholds also apply to the next analysis.")).small().color(theme::MUTED)).wrap());
+        ui.add(egui::Label::new(egui::RichText::new(tr("Änderungen wirken sofort. Von Hand markierte Bilder (J/Y/N, Klick) behalten deine Wahl. Die Schwellen gelten auch für die nächste Analyse.", "Changes apply at once. Photos you marked by hand (J/Y/N, click) keep your choice. The thresholds also apply to the next analysis.")).small().color(theme::muted())).wrap());
         if self.settings != before {
             self.tuned = true;
             self.reapply();
@@ -454,8 +455,8 @@ impl Review {
         // Top bar
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new(tr("Prüfen", "Review")).size(18.0).strong());
-            ui.label(egui::RichText::new(format!("{kept} {}", tr("behalten", "kept"))).strong().color(GREEN));
-            ui.label(egui::RichText::new(format!("{out} {}", tr("aussortiert", "sorted out"))).strong().color(RED));
+            ui.label(egui::RichText::new(format!("{kept} {}", tr("behalten", "kept"))).strong().color(theme::ok()));
+            ui.label(egui::RichText::new(format!("{out} {}", tr("aussortiert", "sorted out"))).strong().color(theme::danger()));
             ui.separator();
             ui.selectable_value(&mut self.filter, Filter::All, format!("{} ({})", tr("Alle", "All"), self.items.len()));
             ui.selectable_value(&mut self.filter, Filter::Rejected, format!("{} ({out})", tr("Nur aussortierte", "Only sorted out")));
@@ -477,7 +478,7 @@ impl Review {
             });
         });
         // Key help on its own line, so it never runs into the buttons.
-        ui.label(egui::RichText::new(tr("Pfeiltasten blättern · J/Y = behalten · N = aussortieren · Leertaste = umschalten und weiter · Strg+Mausrad = Zoom, ziehen = verschieben · H/D = heller/dunkler · L/R = drehen", "Arrow keys move · J/Y = keep · N = sort out · Space = toggle and next · Ctrl+wheel = zoom, drag = move · H/D = brighter/darker · L/R = turn")).small().color(theme::MUTED));
+        ui.label(egui::RichText::new(tr("Pfeiltasten blättern · J/Y = behalten · N = aussortieren · Leertaste = umschalten und weiter · Strg+Mausrad = Zoom, ziehen = verschieben · H/D = heller/dunkler · L/R = drehen", "Arrow keys move · J/Y = keep · N = sort out · Space = toggle and next · Ctrl+wheel = zoom, drag = move · H/D = brighter/darker · L/R = turn")).small().color(theme::muted()));
         ui.add_space(6.0);
         if self.show_tune {
             // A window of its own that can be dragged anywhere; it starts at the right edge,
@@ -563,8 +564,8 @@ impl Review {
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(TILE_W, TILE_H), egui::Sense::click());
         let selected = i == self.sel;
         let p = ui.painter_at(rect.expand(2.0));
-        p.rect_filled(rect, 8.0, if resp.hovered() { Color32::from_rgb(44, 48, 57) } else { theme::CARD });
-        p.rect_stroke(rect, 8.0, if selected { Stroke::new(3.0_f32, theme::BLUE) } else { Stroke::new(1.0_f32, theme::BORDER) }, egui::StrokeKind::Inside);
+        p.rect_filled(rect, 8.0, if resp.hovered() { theme::button() } else { theme::surface() });
+        p.rect_stroke(rect, 8.0, if selected { Stroke::new(3.0_f32, theme::blue()) } else { Stroke::new(1.0_f32, theme::border()) }, egui::StrokeKind::Inside);
         let img_rect = egui::Rect::from_min_size(rect.min + Vec2::new(6.0, 6.0), Vec2::new(TILE_W - 12.0, TILE_H - 34.0));
         match self.texture(ctx, i) {
             Some(t) => {
@@ -575,7 +576,7 @@ impl Review {
                 paint_turned(&p, t.id(), r, q);
             }
             None => {
-                p.text(img_rect.center(), egui::Align2::CENTER_CENTER, "…", egui::FontId::proportional(18.0), theme::MUTED);
+                p.text(img_rect.center(), egui::Align2::CENTER_CENTER, "…", egui::FontId::proportional(18.0), theme::muted());
             }
         }
         // Mark in the corner: green circle with a tick, red circle with a cross.
@@ -584,10 +585,10 @@ impl Review {
         badge(&p, badge_c, 11.0, keep, true);
         let it = &self.items[i];
         let name = it.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        p.text(egui::pos2(rect.center().x, rect.bottom() - 22.0), egui::Align2::CENTER_CENTER, &name, egui::FontId::proportional(12.0), Color32::from_gray(220));
+        p.text(egui::pos2(rect.center().x, rect.bottom() - 22.0), egui::Align2::CENTER_CENTER, &name, egui::FontId::proportional(12.0), theme::ink());
         let sub = if keep { String::new() } else { it.reason.unwrap_or(Reason::Manual).label() };
         let _ = l;
-        p.text(egui::pos2(rect.center().x, rect.bottom() - 9.0), egui::Align2::CENTER_CENTER, sub, egui::FontId::proportional(11.0), RED);
+        p.text(egui::pos2(rect.center().x, rect.bottom() - 9.0), egui::Align2::CENTER_CENTER, sub, egui::FontId::proportional(11.0), theme::danger());
         let detail = it.detail.clone();
         if resp.clicked() {
             let on_badge = resp.interact_pointer_pos().map(|q| q.distance(badge_c) <= 14.0).unwrap_or(false);
@@ -602,7 +603,7 @@ impl Review {
     fn large(&mut self, ui: &mut egui::Ui, vis: &[usize], l: Lang) {
         let tr = |de: &'static str, en: &'static str| if l == Lang::En { en } else { de };
         if vis.is_empty() {
-            ui.label(egui::RichText::new(tr("Keine Bilder in dieser Auswahl.", "No photos in this selection.")).color(theme::MUTED));
+            ui.label(egui::RichText::new(tr("Keine Bilder in dieser Auswahl.", "No photos in this selection.")).color(theme::muted()));
             return;
         }
         let i = self.sel;
@@ -724,7 +725,7 @@ impl Review {
                 }
             }
             None => {
-                p.text(rect.center(), egui::Align2::CENTER_CENTER, tr("wird geladen …", "loading …"), egui::FontId::proportional(16.0), theme::MUTED);
+                p.text(rect.center(), egui::Align2::CENTER_CENTER, tr("wird geladen …", "loading …"), egui::FontId::proportional(16.0), Color32::from_gray(180));
             }
         }
         // On the photo only the current decision: green tick or red cross; a click switches it.
@@ -760,25 +761,25 @@ impl Review {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(it.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()).strong().size(15.0));
-            ui.label(egui::RichText::new(format!("{}/{}", pos + 1, vis.len())).color(theme::MUTED));
+            ui.label(egui::RichText::new(format!("{}/{}", pos + 1, vis.len())).color(theme::muted()));
             if keep {
-                ui.label(egui::RichText::new(tr("behalten", "keep").to_string()).strong().color(GREEN));
+                ui.label(egui::RichText::new(tr("behalten", "keep").to_string()).strong().color(theme::ok()));
             } else {
-                ui.label(egui::RichText::new(format!("{}: {}", tr("aussortieren", "sort out"), it.reason.unwrap_or(Reason::Manual).label())).strong().color(RED));
+                ui.label(egui::RichText::new(format!("{}: {}", tr("aussortieren", "sort out"), it.reason.unwrap_or(Reason::Manual).label())).strong().color(theme::danger()));
             }
             if let Some(r) = it.reason.filter(|_| keep) {
-                ui.label(egui::RichText::new(format!("({}: {})", tr("Messung meinte", "measurement said"), r.label())).color(theme::MUTED));
+                ui.label(egui::RichText::new(format!("({}: {})", tr("Messung meinte", "measurement said"), r.label())).color(theme::muted()));
             }
         });
         let detail = it.detail.clone();
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(tr("Ansicht heller/dunkler", "View brighter/darker")).small().color(theme::MUTED))
+            ui.label(egui::RichText::new(tr("Ansicht heller/dunkler", "View brighter/darker")).small().color(theme::muted()))
                 .on_hover_text(tr("Nur die Anzeige, die Datei bleibt unverändert. Tasten: H = heller, D = dunkler. Hilft bei gewollt dunklen oder hellen Bildern: Details in Schatten und Lichtern prüfen.", "Only the view, the file stays unchanged. Keys: H = brighter, D = darker. Helps with deliberately dark or bright photos: check detail in shadows and highlights."));
             ui.add(egui::Slider::new(&mut self.ev, -4.0..=4.0).step_by(0.1).suffix(" EV"));
             if self.ev.abs() > 0.01 && ui.small_button(tr("zurücksetzen", "reset")).clicked() {
                 self.ev = 0.0;
             }
-            ui.label(egui::RichText::new(detail).small().color(theme::MUTED));
+            ui.label(egui::RichText::new(detail).small().color(theme::muted()));
         });
     }
 }
@@ -829,7 +830,7 @@ fn tune_row(ui: &mut egui::Ui, check: Option<(&mut bool, &str)>, measure: &str, 
     ui.add_enabled_ui(on, |ui| {
         ui.add_sized([VAL_W, 22.0], egui::DragValue::new(v).range(range).speed(step).fixed_decimals(decimals).suffix(suffix));
     });
-    ui.add_sized([THIS_W, 22.0], egui::Label::new(egui::RichText::new(this.unwrap_or_else(|| "–".into())).monospace().color(theme::MUTED)));
+    ui.add_sized([THIS_W, 22.0], egui::Label::new(egui::RichText::new(this.unwrap_or_else(|| "–".into())).monospace().color(theme::muted())));
     ui.end_row();
 }
 
