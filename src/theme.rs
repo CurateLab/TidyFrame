@@ -1,4 +1,4 @@
-//! Look: cards with rounded corners in one of six colour themes, light or dark.
+//! Look: cards with rounded corners in one of seventeen colour themes, light or dark.
 use crate::palette::{self, Mode};
 use eframe::egui::{self, Color32, CornerRadius, Margin, Stroke};
 
@@ -122,10 +122,29 @@ impl Look {
             ui.radio_value(&mut mode, m, text);
         }
         ui.separator();
-        for (i, p) in palette::ALL.iter().enumerate() {
-            let german = ["Graphit", "Messgerät", "Stahlblau", "Windows 11", "Monochrom", "Petrol"][i];
-            ui.radio_value(&mut colors, i, name(german, p.name));
-        }
+        // Two columns: one would be higher than a small window.
+        let half = palette::ALL.len().div_ceil(2);
+        egui::Grid::new("colours").num_columns(2).spacing([14.0, 5.0]).show(ui, |ui| {
+            for (i, p) in (0..half).flat_map(|i| [i, i + half]).filter_map(|i| Some((i, palette::ALL.get(i)?))) {
+                let german = match p.id {
+                    "graphit" => "Graphit",
+                    "messgeraet" => "Messgerät",
+                    "stahlblau" => "Stahlblau",
+                    "monochrom" => "Monochrom",
+                    "arctic" => "Arktis",
+                    "harbor" => "Hafen",
+                    "mint" => "Minze",
+                    "blue" => "Blau",
+                    "coral" => "Koralle",
+                    "plum" => "Pflaume",
+                    _ => p.name,
+                };
+                ui.radio_value(&mut colors, i, name(german, p.name));
+                if i >= half {
+                    ui.end_row();
+                }
+            }
+        });
         if before != (mode, colors) {
             self.mode = mode.id().into();
             self.colors = palette::ALL[colors].id.into();
@@ -133,6 +152,20 @@ impl Look {
             self.save();
         }
     }
+}
+
+/// Windows shows animations; switched off there, Flow moves nothing more slowly either.
+fn animations() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION};
+        let mut on = 1_i32;
+        // SAFETY: Windows writes one BOOL into `on`.
+        unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast(), 0) };
+        on != 0
+    }
+    #[cfg(not(windows))]
+    true
 }
 
 fn apply(ctx: &egui::Context) {
@@ -167,7 +200,9 @@ fn apply(ctx: &egui::Context) {
     v.widgets.open.weak_bg_fill = hover();
     ctx.set_visuals_of(egui::Theme::Light, v.clone());
     ctx.set_visuals_of(egui::Theme::Dark, v);
+    let time = if palette::is_flow() && animations() { 0.25 } else { egui::Style::default().animation_time };
     ctx.all_styles_mut(|s| {
+        s.animation_time = time;
         s.spacing.item_spacing = egui::vec2(10.0, 8.0);
         s.spacing.button_padding = egui::vec2(12.0, 6.0);
         s.spacing.slider_width = 160.0;
