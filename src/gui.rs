@@ -78,6 +78,8 @@ pub struct App {
     /// Culling review after the analysis; `review_open` shows it instead of the overview.
     review: Option<crate::review::Review>,
     review_open: bool,
+    /// Light or dark, and the colour theme.
+    look: theme::Look,
 }
 
 impl App {
@@ -130,6 +132,7 @@ impl App {
             criteria_open: false,
             review: None,
             review_open: false,
+            look: theme::Look::load(),
         }
     }
 
@@ -249,8 +252,8 @@ impl App {
         let mut start = false;
         let mut close = false;
         let frame = egui::Frame::new()
-            .fill(theme::PANEL)
-            .stroke(Stroke::new(1.0_f32, theme::BORDER))
+            .fill(theme::panel())
+            .stroke(Stroke::new(1.0_f32, theme::border()))
             .corner_radius(14.0)
             .shadow(egui::Shadow { offset: [0, 12], blur: 40, spread: 0, color: Color32::from_black_alpha(150) });
         egui::Modal::new(egui::Id::new("criteria")).frame(frame).backdrop_color(Color32::from_black_alpha(170)).show(ctx, |ui| {
@@ -260,12 +263,12 @@ impl App {
             // Header
             egui::Frame::new().inner_margin(egui::Margin { left: 24, right: 24, top: 20, bottom: 16 }).show(ui, |ui| {
                 ui.set_width(w - 48.0);
-                ui.label(egui::RichText::new(tr(l, "Analyse einrichten", "Set up the analysis")).size(21.0).strong().color(Color32::from_gray(240)));
+                ui.label(egui::RichText::new(tr(l, "Analyse einrichten", "Set up the analysis")).size(21.0).strong().color(theme::ink()));
                 ui.add_space(4.0);
-                ui.label(egui::RichText::new(tr(l, "Die Analyse liest nur. Verschoben wird erst, wenn du die Prüfung abschließt oder „Sortieren“ wählst.", "The analysis only reads. Files move only when you finish the review or choose “Sort”.")).size(13.0).color(theme::MUTED));
+                ui.label(egui::RichText::new(tr(l, "Die Analyse liest nur. Verschoben wird erst, wenn du die Prüfung abschließt oder „Sortieren“ wählst.", "The analysis only reads. Files move only when you finish the review or choose “Sort”.")).size(13.0).color(theme::muted()));
             });
             let (r, _) = ui.allocate_exact_size(Vec2::new(w, 1.0), egui::Sense::hover());
-            ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0_f32, theme::BORDER));
+            ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0_f32, theme::border()));
             // Body
             egui::Frame::new().inner_margin(egui::Margin::symmetric(24, 18)).show(ui, |ui| {
                 ui.set_width(w - 48.0);
@@ -304,7 +307,7 @@ impl App {
                         let dim = |c: Color32| if on { c } else { c.gamma_multiply(0.45) };
                         if self.cull_custom.is_some() {
                             ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new(tr(l, "Eigene Schwellen aus der Prüfansicht", "Own thresholds from the review")).size(14.5).color(dim(theme::ACCENT)));
+                                ui.label(egui::RichText::new(tr(l, "Eigene Schwellen aus der Prüfansicht", "Own thresholds from the review")).size(14.5).color(dim(theme::accent())));
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     if ui.add_enabled(on, egui::Button::new(tr(l, "Zurücksetzen", "Reset"))).clicked() {
                                         self.cull_custom = None;
@@ -314,13 +317,13 @@ impl App {
                         } else {
                             ui.horizontal(|ui| {
                                 ui.vertical(|ui| {
-                                    ui.label(egui::RichText::new(tr(l, "Strenge", "Strictness")).size(14.5).color(dim(Color32::from_gray(235))));
+                                    ui.label(egui::RichText::new(tr(l, "Strenge", "Strictness")).size(14.5).color(dim(theme::ink())));
                                     let d = match self.cull_level {
                                         1 => tr(l, "Nur eindeutig misslungene Fotos.", "Only clearly failed photos."),
                                         2 => tr(l, "Ausgewogen, empfohlen.", "Balanced, recommended."),
                                         _ => tr(l, "Auch grenzwertig weiche Fotos.", "Also borderline soft photos."),
                                     };
-                                    ui.label(egui::RichText::new(d).size(12.5).color(dim(theme::MUTED)));
+                                    ui.label(egui::RichText::new(d).size(12.5).color(dim(theme::muted())));
                                 });
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     theme::segmented(ui, &mut self.cull_level, &[(1u8, tr(l, "Locker", "Loose")), (2, tr(l, "Normal", "Normal")), (3, tr(l, "Streng", "Strict"))], on);
@@ -332,7 +335,7 @@ impl App {
             });
             // Footer
             egui::Frame::new()
-                .fill(Color32::from_rgb(24, 26, 31))
+                .fill(theme::panel())
                 .corner_radius(egui::CornerRadius { nw: 0, ne: 0, sw: 14, se: 14 })
                 .inner_margin(egui::Margin::symmetric(24, 14))
                 .show(ui, |ui| {
@@ -345,7 +348,7 @@ impl App {
                         } else {
                             self.folder.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
                         };
-                        ui.label(egui::RichText::new(summary).size(12.5).color(theme::MUTED));
+                        ui.label(egui::RichText::new(summary).size(12.5).color(theme::muted()));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.spacing_mut().item_spacing.x = 10.0;
                             if theme::primary_button(ui, true, tr(l, "Analyse starten", "Start analysis")).on_hover_text(tr(l, "Eingabetaste", "Enter")).clicked() {
@@ -388,14 +391,14 @@ impl App {
                 Pos2::new(c.x + radius * a.cos(), c.y + radius * a.sin())
             }).collect()
         };
-        let track = ui.visuals().widgets.noninteractive.bg_fill.gamma_multiply(1.6);
+        let track = theme::border();
         painter.add(Shape::line(arc(r, 1.0), Stroke::new(10.0_f32, track)));
         let text_col = ui.visuals().text_color();
         match total {
             Some(t) => {
                 painter.add(Shape::line(arc(r, t / 100.0), Stroke::new(10.0_f32, load_color(t))));
                 if let Some(o) = own {
-                    painter.add(Shape::line(arc(r - 11.0, o / 100.0), Stroke::new(4.0_f32, Color32::from_rgb(70, 150, 255))));
+                    painter.add(Shape::line(arc(r - 11.0, o / 100.0), Stroke::new(4.0_f32, theme::blue())));
                 }
                 painter.text(c, egui::Align2::CENTER_CENTER, format!("{:.0} %", t), egui::FontId::monospace(22.0), text_col);
             }
@@ -440,8 +443,8 @@ impl App {
         let follow = self.log_follow;
         // Own console box: a darker ground and a frame set the output apart from the controls.
         egui::Frame::new()
-            .fill(theme::CONSOLE)
-            .stroke(Stroke::new(1.0_f32, theme::BORDER))
+            .fill(theme::console())
+            .stroke(Stroke::new(1.0_f32, theme::border()))
             .corner_radius(egui::CornerRadius::same(8))
             .inner_margin(egui::Margin::symmetric(10, 6))
             .show(ui, |ui| {
@@ -452,8 +455,8 @@ impl App {
                         for i in range {
                             let e = &all[idx[i]];
                             let col = match e.level {
-                                Level::Error => Color32::LIGHT_RED,
-                                Level::Warn => Color32::from_rgb(230, 190, 60),
+                                Level::Error => theme::danger(),
+                                Level::Warn => theme::amber(),
                                 Level::Debug => ui.visuals().text_color().gamma_multiply(0.55),
                                 Level::Info => ui.visuals().text_color(),
                             };
@@ -548,25 +551,25 @@ fn timeline(ui: &mut egui::Ui, step: Step, frac: f32, by_class: bool, cull: bool
     let x_at = |v: f32| x0 + (x1 - x0) * v / n;
     let t = ui.input(|i| i.time) as f32;
     // Track and filled part.
-    painter.line_segment([egui::pos2(x0, y), egui::pos2(x1, y)], Stroke::new(6.0_f32, Color32::from_rgb(45, 49, 58)));
+    painter.line_segment([egui::pos2(x0, y), egui::pos2(x1, y)], Stroke::new(6.0_f32, theme::border()));
     let head = x_at(cur);
-    painter.line_segment([egui::pos2(x0, y), egui::pos2(head, y)], Stroke::new(6.0_f32, theme::ACCENT));
+    painter.line_segment([egui::pos2(x0, y), egui::pos2(head, y)], Stroke::new(6.0_f32, theme::accent()));
     // Stage points with names below.
     for (i, (_, name)) in stages.iter().enumerate() {
         let x = x_at(i as f32 + 0.5);
         let done = cur >= i as f32 + 1.0;
         let active = !waiting && step != Step::Idle && !done && cur >= i as f32;
         let (fill, text) = if done {
-            (theme::ACCENT, Color32::from_rgb(120, 230, 180))
+            (theme::accent(), theme::ok())
         } else if active {
-            (Color32::WHITE, Color32::WHITE)
+            (theme::ink(), theme::ink())
         } else {
-            (Color32::from_rgb(70, 75, 86), theme::MUTED)
+            (theme::off(), theme::muted())
         };
         painter.circle_filled(egui::pos2(x, y), 7.0, fill);
         if done {
             // Painted tick (the default font has no ✓ glyph).
-            let c = Color32::from_rgb(8, 30, 26);
+            let c = theme::on_accent();
             painter.line_segment([egui::pos2(x - 3.5, y + 0.2), egui::pos2(x - 1.0, y + 2.8)], Stroke::new(1.6_f32, c));
             painter.line_segment([egui::pos2(x - 1.0, y + 2.8), egui::pos2(x + 3.8, y - 2.8)], Stroke::new(1.6_f32, c));
         }
@@ -575,7 +578,7 @@ fn timeline(ui: &mut egui::Ui, step: Step, frac: f32, by_class: bool, cull: bool
     // Pulsing head.
     if step != Step::Done && !waiting {
         let k = 0.5 + 0.5 * (t * 4.0).sin().abs();
-        painter.circle_filled(egui::pos2(head, y), 9.0 + 5.0 * k, theme::ACCENT.gamma_multiply(0.25 * k));
+        painter.circle_filled(egui::pos2(head, y), 9.0 + 5.0 * k, theme::accent().gamma_multiply(0.25 * k));
         painter.circle_filled(egui::pos2(head, y), 5.0, Color32::WHITE);
     }
     ui.ctx().request_repaint_after(Duration::from_millis(60));
@@ -597,7 +600,7 @@ fn stat_tile(ui: &mut egui::Ui, width: f32, value: f32, color: Color32, title: &
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         ui.add(egui::Label::new(egui::RichText::new(title).strong()).truncate());
-                        ui.add(egui::Label::new(egui::RichText::new(hint).small().color(theme::MUTED)).truncate());
+                        ui.add(egui::Label::new(egui::RichText::new(hint).small().color(theme::muted())).truncate());
                     });
                 });
             });
@@ -616,7 +619,6 @@ fn stat_tile(ui: &mut egui::Ui, width: f32, value: f32, color: Color32, title: &
     resp
 }
 
-const SERIES_COLORS: [Color32; 4] = [Color32::from_rgb(32, 201, 172), Color32::from_rgb(240, 170, 60), Color32::from_rgb(90, 160, 255), Color32::from_rgb(180, 120, 230)];
 
 /// Large history chart (line plot) with grid, axis and legend. It fills the visible height left
 /// below the legend, minus `reserve`, so the time axis is never hidden behind the log panel.
@@ -627,9 +629,9 @@ fn big_chart(ui: &mut egui::Ui, hist: &[std::collections::VecDeque<f32>; 4], sho
         for i in 0..4 {
             let v = hist[i].back().copied().unwrap_or(0.0);
             let on = show[i];
-            let col = if on { SERIES_COLORS[i] } else { Color32::from_gray(80) };
+            let col = if on { theme::series(i) } else { theme::off() };
             let mut text = egui::RichText::new(format!("{} {:.0} %", names[i], v));
-            text = if on { text.strong() } else { text.strikethrough().color(Color32::from_gray(110)) };
+            text = if on { text.strong() } else { text.strikethrough().color(theme::faint()) };
             let resp = ui
                 .horizontal(|ui| {
                     let (dot, _) = ui.allocate_exact_size(Vec2::splat(12.0), egui::Sense::hover());
@@ -663,19 +665,19 @@ fn big_chart(ui: &mut egui::Ui, hist: &[std::collections::VecDeque<f32>; 4], sho
     let height = (visible - reserve).max(90.0);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), egui::Sense::hover());
     let p = ui.painter_at(rect);
-    p.rect_filled(rect, 8.0, Color32::from_rgb(24, 26, 31));
+    p.rect_filled(rect, 8.0, theme::panel());
     let plot = egui::Rect::from_min_max(Pos2::new(rect.left() + 38.0, rect.top() + 8.0), Pos2::new(rect.right() - 10.0, rect.bottom() - 20.0));
     let y_of = |v: f32| plot.bottom() - plot.height() * (v / 100.0).clamp(0.0, 1.0);
     for pct in [0, 25, 50, 75, 100] {
         let y = y_of(pct as f32);
-        p.line_segment([Pos2::new(plot.left(), y), Pos2::new(plot.right(), y)], Stroke::new(1.0_f32, Color32::from_rgb(44, 48, 56)));
-        p.text(Pos2::new(plot.left() - 6.0, y), egui::Align2::RIGHT_CENTER, format!("{pct} %"), egui::FontId::proportional(10.0), theme::MUTED);
+        p.line_segment([Pos2::new(plot.left(), y), Pos2::new(plot.right(), y)], Stroke::new(1.0_f32, theme::border()));
+        p.text(Pos2::new(plot.left() - 6.0, y), egui::Align2::RIGHT_CENTER, format!("{pct} %"), egui::FontId::proportional(10.0), theme::muted());
     }
     let secs = HIST_LEN as f32;
     for k in 0..=5 {
         let x = plot.left() + plot.width() * k as f32 / 5.0;
         let label = if k == 5 { tr(l, "jetzt", "now").to_string() } else { format!("-{}:{:02}", ((5 - k) as f32 * secs / 5.0) as u32 / 60, ((5 - k) as f32 * secs / 5.0) as u32 % 60) };
-        p.text(Pos2::new(x, plot.bottom() + 4.0), egui::Align2::CENTER_TOP, label, egui::FontId::proportional(10.0), theme::MUTED);
+        p.text(Pos2::new(x, plot.bottom() + 4.0), egui::Align2::CENTER_TOP, label, egui::FontId::proportional(10.0), theme::muted());
     }
     let x_of = |i: usize, n: usize| plot.right() - plot.width() * (n - 1 - i) as f32 / (HIST_LEN - 1) as f32;
     for (si, h) in hist.iter().enumerate() {
@@ -686,7 +688,7 @@ fn big_chart(ui: &mut egui::Ui, hist: &[std::collections::VecDeque<f32>; 4], sho
         let pts: Vec<Pos2> = h.iter().enumerate().map(|(i, v)| Pos2::new(x_of(i, n), y_of(*v))).collect();
         if si == 0 {
             // Area under the CPU line: one quad per segment (the outline is not convex).
-            let col = SERIES_COLORS[0].gamma_multiply(0.10);
+            let col = theme::series(0).gamma_multiply(0.10);
             let mut mesh = egui::Mesh::default();
             for w in pts.windows(2) {
                 let i = mesh.vertices.len() as u32;
@@ -698,12 +700,12 @@ fn big_chart(ui: &mut egui::Ui, hist: &[std::collections::VecDeque<f32>; 4], sho
             }
             p.add(Shape::mesh(mesh));
         }
-        p.add(Shape::line(pts, Stroke::new(1.8_f32, SERIES_COLORS[si])));
+        p.add(Shape::line(pts, Stroke::new(1.8_f32, theme::series(si))));
     }
     // Crosshair with values on hover
     if let Some(pos) = resp.hover_pos() {
         if plot.contains(pos) {
-            p.line_segment([Pos2::new(pos.x, plot.top()), Pos2::new(pos.x, plot.bottom())], Stroke::new(1.0_f32, Color32::from_gray(120)));
+            p.line_segment([Pos2::new(pos.x, plot.top()), Pos2::new(pos.x, plot.bottom())], Stroke::new(1.0_f32, theme::muted()));
             let back = ((plot.right() - pos.x) / plot.width() * (HIST_LEN - 1) as f32).round() as usize;
             let mut txt = String::new();
             for i in 0..4 {
@@ -713,7 +715,7 @@ fn big_chart(ui: &mut egui::Ui, hist: &[std::collections::VecDeque<f32>; 4], sho
                 }
             }
             if !txt.is_empty() {
-                p.text(Pos2::new(plot.left() + 6.0, plot.top() + 2.0), egui::Align2::LEFT_TOP, format!("-{back} s   {txt}"), egui::FontId::monospace(11.0), Color32::from_gray(210));
+                p.text(Pos2::new(plot.left() + 6.0, plot.top() + 2.0), egui::Align2::LEFT_TOP, format!("-{back} s   {txt}"), egui::FontId::monospace(11.0), theme::ink());
             }
         }
     }
@@ -734,6 +736,7 @@ impl eframe::App for App {
         if let Some(f) = self.fit.as_mut() {
             f.update(ctx);
         }
+        self.look.follow_windows(ctx);
         crate::config::set_lang(self.lang);
         self.poll_update_check(ctx);
         if self.last_sample.elapsed() > Duration::from_millis(1000) {
@@ -799,29 +802,29 @@ impl eframe::App for App {
 
         // Header
         egui::TopBottomPanel::top("header")
-            .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(16, 10)).stroke(Stroke::new(1.0_f32, theme::BORDER)))
+            .frame(egui::Frame::new().fill(theme::panel()).inner_margin(egui::Margin::symmetric(16, 10)).stroke(Stroke::new(1.0_f32, theme::border())))
             .show(ctx, |ui| {
                 let title = |app: &Self, ui: &mut egui::Ui| {
                     ui.label(egui::RichText::new("TidyFrame").size(20.0).strong());
-                    ui.label(egui::RichText::new(concat!("v", env!("CARGO_PKG_VERSION"))).color(theme::MUTED));
+                    ui.label(egui::RichText::new(concat!("v", env!("CARGO_PKG_VERSION"))).color(theme::muted()));
                     if app.running {
-                        ui.add(egui::Spinner::new().size(18.0).color(theme::ACCENT));
-                        theme::pill(ui, theme::ACCENT, stage);
+                        ui.add(egui::Spinner::new().size(18.0).color(theme::accent()));
+                        theme::pill(ui, theme::accent(), stage);
                     } else if let Some(rep) = &app.report {
                         // Say clearly what is done and what is still open.
                         // Same count as on the Sort button: without groups the user unticked.
                         let n = app.planned_count();
                         if rep.dry_run && n > 0 {
-                            theme::badge(ui, Color32::from_rgb(240, 190, 70), &format!("{} · {} {}", tr(l, "Analyse fertig – noch nichts verschoben", "Analysis done – nothing moved yet"), n, tr(l, "bereit zum Sortieren", "ready to sort")));
+                            theme::badge(ui, theme::amber(), &format!("{} · {} {}", tr(l, "Analyse fertig – noch nichts verschoben", "Analysis done – nothing moved yet"), n, tr(l, "bereit zum Sortieren", "ready to sort")));
                         } else if rep.dry_run && !rep.moves.is_empty() {
-                            theme::badge(ui, Color32::from_rgb(240, 190, 70), tr(l, "Analyse fertig – nichts ausgewählt", "Analysis done – nothing selected"));
+                            theme::badge(ui, theme::amber(), tr(l, "Analyse fertig – nichts ausgewählt", "Analysis done – nothing selected"));
                         } else if rep.dry_run {
-                            theme::badge(ui, Color32::from_rgb(60, 190, 90), tr(l, "Analyse fertig – nichts zu sortieren", "Analysis done – nothing to sort"));
+                            theme::badge(ui, theme::ok(), tr(l, "Analyse fertig – nichts zu sortieren", "Analysis done – nothing to sort"));
                         } else {
-                            theme::badge(ui, Color32::from_rgb(60, 190, 90), &format!("✔ {} {} {}", tr(l, "Sortiert:", "Sorted:"), rep.applied, tr(l, "Dateien verschoben", "files moved")));
+                            theme::badge(ui, theme::ok(), &format!("✔ {} {} {}", tr(l, "Sortiert:", "Sorted:"), rep.applied, tr(l, "Dateien verschoben", "files moved")));
                         }
                     } else {
-                        theme::pill(ui, theme::MUTED, tr(l, "Bereit", "Ready"));
+                        theme::pill(ui, theme::muted(), tr(l, "Bereit", "Ready"));
                     }
                 };
                 if ui.available_width() >= 640.0 {
@@ -836,7 +839,7 @@ impl eframe::App for App {
                 // Full-width bar below the header while a run is active.
                 if self.running {
                     ui.add_space(6.0);
-                    let bar = egui::ProgressBar::new(self.progress.percent() / 100.0).fill(theme::ACCENT).desired_width(ui.available_width()).desired_height(6.0);
+                    let bar = egui::ProgressBar::new(self.progress.percent() / 100.0).fill(theme::accent()).desired_width(ui.available_width()).desired_height(6.0);
                     // Without a total yet (still searching) the bar pulses instead of sitting at 0 %.
                     ui.add(if self.progress.total.load(std::sync::atomic::Ordering::SeqCst) == 0 { bar.animate(true) } else { bar });
                 }
@@ -848,7 +851,7 @@ impl eframe::App for App {
         // Status bar
         egui::TopBottomPanel::bottom("status")
             .exact_height(26.0)
-            .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(16, 4)))
+            .frame(egui::Frame::new().fill(theme::panel()).inner_margin(egui::Margin::symmetric(16, 4)))
             .show(ctx, |ui| {
                 ui.label(
                     egui::RichText::new(format!(
@@ -860,7 +863,7 @@ impl eframe::App for App {
                         env!("CARGO_PKG_VERSION")
                     ))
                     .small()
-                    .color(theme::MUTED),
+                    .color(theme::muted()),
                 );
             });
 
@@ -869,13 +872,13 @@ impl eframe::App for App {
                 .resizable(true)
                 .default_height(190.0)
                 .min_height(80.0)
-                .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(16, 8)).stroke(Stroke::new(1.0_f32, theme::BORDER)))
+                .frame(egui::Frame::new().fill(theme::panel()).inner_margin(egui::Margin::symmetric(16, 8)).stroke(Stroke::new(1.0_f32, theme::border())))
                 .show(ctx, |ui| {
                     self.log_panel(ui);
                 });
         }
         self.criteria_dialog(ctx);
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::same(16))).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::bg()).inner_margin(egui::Margin::same(16))).show(ctx, |ui| {
             if self.review_open && !self.running {
                 if let Some(rv) = self.review.as_mut() {
                     let action = rv.show(ui, l);
@@ -922,12 +925,12 @@ impl App {
             let what = if self.dry_run { tr(l, "Analysiert", "Analyzing") } else { tr(l, "Sortiert", "Sorting") };
             // Shown as: Cancel, spinner, "Analyzing … 42 %" (added in reverse in the right-to-left header).
             let status = |ui: &mut egui::Ui, pct: f32| {
-                let text = egui::RichText::new(format!("{what} … {pct:.0} %")).strong().color(theme::ACCENT);
+                let text = egui::RichText::new(format!("{what} … {pct:.0} %")).strong().color(theme::accent());
                 if rtl {
                     ui.label(text);
-                    ui.add(egui::Spinner::new().size(16.0).color(theme::ACCENT));
+                    ui.add(egui::Spinner::new().size(16.0).color(theme::accent()));
                 } else {
-                    ui.add(egui::Spinner::new().size(16.0).color(theme::ACCENT));
+                    ui.add(egui::Spinner::new().size(16.0).color(theme::accent()));
                     ui.label(text);
                 }
             };
@@ -988,6 +991,7 @@ impl App {
         // Analyze / Sort live in the folder panel only (one place, next to the folder).
         ui.selectable_value(&mut self.lang, Lang::En, "EN");
         ui.selectable_value(&mut self.lang, Lang::De, "DE");
+        ui.menu_button(tr(l, "Darstellung", "Appearance"), |ui| self.look.menu(ui, |de, en| tr(l, de, en)));
         ui.checkbox(&mut self.show_log, tr(l, "Protokoll", "Log"));
         let label = if self.update_running { tr(l, "Suche Updates …", "Checking …") } else { tr(l, "Nach Updates suchen", "Check for updates") };
         if ui
@@ -1105,7 +1109,7 @@ impl App {
                 }
                 match &self.folder {
                     Some(p) => ui.label(egui::RichText::new(p.display().to_string()).monospace()),
-                    None => ui.label(egui::RichText::new(tr(l, "… oder Ordner hierher ziehen", "… or drop a folder here")).color(theme::MUTED)),
+                    None => ui.label(egui::RichText::new(tr(l, "… oder Ordner hierher ziehen", "… or drop a folder here")).color(theme::muted())),
                 };
             });
             // 2. What happens: analyze, review, sort – right below the folder, no trip to the header.
@@ -1116,7 +1120,7 @@ impl App {
             ui.add_space(6.0);
             ui.separator();
             // 3. Settings
-            ui.label(egui::RichText::new(tr(l, "EINSTELLUNGEN", "SETTINGS")).small().strong().color(theme::MUTED));
+            ui.label(egui::RichText::new(tr(l, "EINSTELLUNGEN", "SETTINGS")).small().strong().color(theme::muted()));
             ui.horizontal_wrapped(|ui| {
                 ui.label(tr(l, "Ähnlichkeit (Abstand)", "Similarity (distance)"));
                 ui.add(egui::Slider::new(&mut self.threshold, 0..=12)).on_hover_text(tr(l, "Wie verschieden zwei Bilder sein dürfen, um als ähnlich zu gelten: 0 = nur fast identische (z. B. Serienbilder), 12 = auch deutlich verschiedene. Empfohlen: 4–6.", "How different two images may be and still count as similar: 0 = only near-identical (e.g. burst shots), 12 = also clearly different ones. Recommended: 4–6."));
@@ -1133,7 +1137,7 @@ impl App {
                         .on_hover_text(tr(l, "Wie oft die KI jedes Bild ansieht: 1 = nur die Bildmitte (schnell), 2 = auch das ganze Bild, 3 = ganzes Bild und Ausschnitte (findet Personen und Dinge am Rand sicherer, etwa 4× langsamer). Eine Änderung lässt die Bilder neu ansehen.", "How often the AI looks at each image: 1 = centre only (fast), 2 = also the whole image, 3 = whole image and crops (finds people and things off-centre more reliably, about 4× slower). A change makes it look at the images again."));
                     ui.label(tr(l, "Gründlichkeit", "Thoroughness"));
                     let name = match self.detail { 1 => tr(l, "schnell", "fast"), 2 => tr(l, "normal", "normal"), _ => tr(l, "gründlich", "thorough") };
-                    ui.label(egui::RichText::new(name).strong().color(theme::ACCENT));
+                    ui.label(egui::RichText::new(name).strong().color(theme::accent()));
                 });
             }
             ui.add_space(4.0);
@@ -1148,7 +1152,7 @@ impl App {
             ui.add_space(4.0);
             ui.separator();
             // 4. Repair: undo, move everything back up
-            ui.label(egui::RichText::new(tr(l, "ZURÜCK", "UNDO")).small().strong().color(theme::MUTED));
+            ui.label(egui::RichText::new(tr(l, "ZURÜCK", "UNDO")).small().strong().color(theme::muted()));
             ui.horizontal_wrapped(|ui| {
                 if theme::action_button_quiet(ui, !self.running && self.folder.is_some(), tr(l, "Letzten Lauf rückgängig", "Undo last run")).clicked() {
                     let res = execute::undo_last(self.folder.as_ref().unwrap());
@@ -1220,7 +1224,7 @@ impl App {
                 let side = if wide { SLIDERS } else { 0.0 };
                 let per_row = (((ui.available_width() - side - 16.0) / 116.0) as usize).clamp(1, 4);
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new(tr(l, "Anzeigen:", "Show:")).small().color(theme::MUTED));
+                    ui.label(egui::RichText::new(tr(l, "Anzeigen:", "Show:")).small().color(theme::muted()));
                     for (i, (label, _, _)) in items.iter().enumerate() {
                         ui.checkbox(&mut self.chart_show[i], *label);
                     }
@@ -1253,7 +1257,7 @@ impl App {
                     ui.set_width(SLIDERS);
                     ui.spacing_mut().item_spacing.x = 8.0;
                     ui.spacing_mut().slider_width = 180.0;
-                    ui.label(egui::RichText::new(tr(l, "TidyFrame darf verwenden", "TidyFrame may use").to_uppercase()).small().color(theme::MUTED).strong());
+                    ui.label(egui::RichText::new(tr(l, "TidyFrame darf verwenden", "TidyFrame may use").to_uppercase()).small().color(theme::muted()).strong());
                     ui.horizontal_wrapped(|ui| {
                         ui.label("CPU");
                         if ui.add(egui::Slider::new(&mut self.limit, 1..=100).suffix(" %").trailing_fill(true)).changed() {
@@ -1275,12 +1279,12 @@ impl App {
                             log::info(crate::tr!("GPU-Anteil auf {} % gestellt", "GPU share set to {} %", self.gpu_limit));
                         }
                     });
-                    ui.label(egui::RichText::new(tr(l, "GPU-Anteil wirkt bei der KI-Analyse (Inhaltsgruppen)", "GPU share applies to the AI analysis (content groups)")).small().color(theme::MUTED));
+                    ui.label(egui::RichText::new(tr(l, "GPU-Anteil wirkt bei der KI-Analyse (Inhaltsgruppen)", "GPU share applies to the AI analysis (content groups)")).small().color(theme::muted()));
                 });
                 });
             }
             ui.add_space(8.0);
-            ui.label(egui::RichText::new(tr(l, "Verlauf der letzten 5 Minuten", "History of the last 5 minutes").to_uppercase()).small().color(theme::MUTED).strong());
+            ui.label(egui::RichText::new(tr(l, "Verlauf der letzten 5 Minuten", "History of the last 5 minutes").to_uppercase()).small().color(theme::muted()).strong());
             // Room below the chart: the card's inner margin (14), its border and a little air.
             big_chart(ui, &self.hist, &mut self.chart_show, ["CPU", "RAM", "GPU", tr(l, "Datenträger", "Disk")], l, 24.0);
         });
@@ -1423,16 +1427,16 @@ impl App {
             for chunk in pairs.chunks(per_row) {
               ui.horizontal_top(|ui| {
                 for (orig, found, bucket) in chunk {
-                    let accent = if *bucket == Bucket::Similar { theme::BLUE } else { Color32::from_rgb(240, 170, 60) };
+                    let accent = if *bucket == Bucket::Similar { theme::blue() } else { theme::amber() };
                     egui::Frame::new()
-                        .fill(Color32::from_rgb(24, 26, 31))
+                        .fill(theme::panel())
                         .stroke(Stroke::new(1.0_f32, accent.gamma_multiply(0.5)))
                         .corner_radius(egui::CornerRadius::same(10))
                         .inner_margin(egui::Margin::same(8))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 for (path, cap, col) in [
-                                    (orig, tr(l, "Original", "Original"), Color32::from_rgb(70, 200, 120)),
+                                    (orig, tr(l, "Original", "Original"), theme::ok()),
                                     (found, if *bucket == Bucket::Similar { tr(l, "Ähnlich", "Similar") } else { tr(l, "Kopie", "Copy") }, accent),
                                 ] {
                                     ui.vertical(|ui| {
@@ -1446,14 +1450,14 @@ impl App {
                                             }
                                             None => {
                                                 let (r, _) = ui.allocate_exact_size(box_size, egui::Sense::hover());
-                                                ui.painter().rect_filled(r, 6.0, Color32::from_rgb(36, 39, 46));
-                                                ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "…", egui::FontId::proportional(18.0), theme::MUTED);
+                                                ui.painter().rect_filled(r, 6.0, theme::button());
+                                                ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "…", egui::FontId::proportional(18.0), theme::muted());
                                             }
                                         }
                                         ui.label(egui::RichText::new(cap).small().strong().color(col));
                                         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                                         let short: String = if name.chars().count() > 16 { format!("{}…", name.chars().take(15).collect::<String>()) } else { name };
-                                        ui.label(egui::RichText::new(short).small().color(theme::MUTED));
+                                        ui.label(egui::RichText::new(short).small().color(theme::muted()));
                                     });
                                 }
                             });
@@ -1479,7 +1483,7 @@ impl App {
                     ui.label(format!("{done}/{total} · {:.1} {} · {} {}", p.rate(), tr(l, "Bilder/s", "images/s"), tr(l, "Restzeit", "ETA"), eta));
                 });
                 timeline(ui, p.step(), p.percent() / 100.0, self.by_class, self.cull, !self.dry_run, false, l);
-                ui.label(egui::RichText::new(p.current.lock().unwrap().clone()).small().color(theme::MUTED));
+                ui.label(egui::RichText::new(p.current.lock().unwrap().clone()).small().color(theme::muted()));
             });
             ui.add_space(10.0);
         } else if let Some(rep) = &self.report {
@@ -1521,7 +1525,7 @@ impl App {
         }
         if !self.message.is_empty() {
             theme::card(ui, tr(l, "Meldung", "Message"), |ui| {
-                let color = if self.message_ok { theme::ACCENT } else { Color32::LIGHT_RED };
+                let color = if self.message_ok { theme::accent() } else { theme::danger() };
                 ui.colored_label(color, &self.message);
                 if let Some(url) = self.update_url.clone() {
                     ui.horizontal(|ui| {
@@ -1578,15 +1582,15 @@ impl App {
                 let per_row = ((avail / 140.0) as usize).clamp(1, 4);
                 let w = (avail - 10.0 * (per_row as f32 - 1.0) - 1.0) / per_row as f32;
                 let tiles = [
-                    (Some(Bucket::Duplicates), rep.count(Bucket::Duplicates) as f32, Color32::from_rgb(240, 170, 60), tr(l, "Kopien", "Copies"), tr(l, "sicher löschbar", "safe to delete")),
-                    (Some(Bucket::Similar), rep.count(Bucket::Similar) as f32, theme::BLUE, tr(l, "Ähnlich", "Similar"), tr(l, "bitte selbst ansehen", "please review")),
-                    (Some(Bucket::Errors), rep.count(Bucket::Errors) as f32, Color32::from_rgb(235, 90, 90), tr(l, "Defekt", "Broken"), tr(l, "nicht lesbar", "unreadable")),
-                    (None, stay as f32, Color32::from_rgb(70, 200, 120), tr(l, "Bleiben", "Kept"), tr(l, "unverändert", "untouched")),
+                    (Some(Bucket::Duplicates), rep.count(Bucket::Duplicates) as f32, theme::amber(), tr(l, "Kopien", "Copies"), tr(l, "sicher löschbar", "safe to delete")),
+                    (Some(Bucket::Similar), rep.count(Bucket::Similar) as f32, theme::blue(), tr(l, "Ähnlich", "Similar"), tr(l, "bitte selbst ansehen", "please review")),
+                    (Some(Bucket::Errors), rep.count(Bucket::Errors) as f32, theme::danger(), tr(l, "Defekt", "Broken"), tr(l, "nicht lesbar", "unreadable")),
+                    (None, stay as f32, theme::ok(), tr(l, "Bleiben", "Kept"), tr(l, "unverändert", "untouched")),
                 ];
                 let subject_tiles = [(
                     Some(Bucket::Subjects),
                     rep.count(Bucket::Subjects) as f32,
-                    Color32::from_rgb(190, 140, 240),
+                    theme::violet(),
                     tr(l, "Gruppen", "Groups"),
                     tr(l, "motive/…", "subjects/…"),
                 )];
@@ -1598,8 +1602,8 @@ impl App {
                     _ => (rep.count(Bucket::Rejected), rep.count(Bucket::Selected)),
                 };
                 let cull_tiles = [
-                    (Some(Bucket::Rejected), rejected as f32, Color32::from_rgb(225, 70, 70), tr(l, "Aussortiert", "Rejected"), tr(l, "unbrauchbar", "unusable")),
-                    (Some(Bucket::Selected), selected as f32, Color32::from_rgb(60, 190, 90), tr(l, "Verwendet", "Selected"), tr(l, "brauchbar", "usable")),
+                    (Some(Bucket::Rejected), rejected as f32, theme::danger(), tr(l, "Aussortiert", "Rejected"), tr(l, "unbrauchbar", "unusable")),
+                    (Some(Bucket::Selected), selected as f32, theme::ok(), tr(l, "Verwendet", "Selected"), tr(l, "brauchbar", "usable")),
                 ];
                 let tiles: Vec<_> = tiles.into_iter().chain(subject_tiles.into_iter().filter(|_| rep.by_class)).chain(cull_tiles.into_iter().filter(|_| rep.cull)).collect();
                 let tip = tr(l, "Klicken: Ordner im Explorer öffnen", "Click to open the folder in Explorer");
@@ -1631,7 +1635,7 @@ impl App {
             self.gallery(ui);
         } else if !self.running {
             theme::card(ui, tr(l, "Ergebnis", "Result"), |ui| {
-                ui.label(egui::RichText::new(tr(l, "Wähle einen Ordner (oder ziehe ihn ins Fenster). Dann „Analysieren“ (verändert nichts) und „Sortieren“ – oder „Alles in Root verschieben …“.", "Choose a folder (or drop it into the window). Then “Analyze” (changes nothing) and “Sort” – or “Move all to root …”.")).color(theme::MUTED));
+                ui.label(egui::RichText::new(tr(l, "Wähle einen Ordner (oder ziehe ihn ins Fenster). Dann „Analysieren“ (verändert nichts) und „Sortieren“ – oder „Alles in Root verschieben …“.", "Choose a folder (or drop it into the window). Then “Analyze” (changes nothing) and “Sort” – or “Move all to root …”.")).color(theme::muted()));
             });
         }
         if let (Some(b), Some(root)) = (open_bucket, self.folder.clone()) {
@@ -1668,7 +1672,7 @@ pub fn run(folder: Option<PathBuf>, autostart: bool, by_class: bool, cull: bool,
             .with_icon(window_icon()),
         ..Default::default()
     };
-    eframe::run_native(concat!("TidyFrame ", env!("CARGO_PKG_VERSION")), opts, Box::new(move |cc| { crate::theme::apply(&cc.egui_ctx); Ok(Box::new({ let mut a = App::new(folder.clone()); #[cfg(windows)] { a.fit = crate::window_fit::ScreenFit::new(cc); } a.autostart = autostart; a.by_class |= by_class; if autostart { a.cull = cull } else { a.cull |= cull }; a.lang = lang; a })) }))
+    eframe::run_native(concat!("TidyFrame ", env!("CARGO_PKG_VERSION")), opts, Box::new(move |cc| { Ok(Box::new({ let mut a = App::new(folder.clone()); a.look.use_it(&cc.egui_ctx); #[cfg(windows)] { a.fit = crate::window_fit::ScreenFit::new(cc); } a.autostart = autostart; a.by_class |= by_class; if autostart { a.cull = cull } else { a.cull |= cull }; a.lang = lang; a })) }))
 }
 
 /// Window and taskbar icon (the same file that is embedded into the EXE).

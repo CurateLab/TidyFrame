@@ -4,7 +4,11 @@ Offline photo sorter written in Rust. Finds duplicates by **content** (never by 
 
 ![TidyFrame after an analysis: groups found, results, PC load](docs/images/gui.png)
 
-*After “Analyze” (demo pictures): the groups TidyFrame found by itself, what would be moved, and the PC load. Nothing has been changed yet.*
+*After “Analyze” (demo pictures): the groups TidyFrame found by itself and what would be moved. Nothing has been changed yet.*
+
+![The same window in the dark mode with the Appearance menu open](docs/images/gui-dark.png)
+
+*Six colour themes, each light and dark: button “Appearance”.*
 
 ## What TidyFrame does
 
@@ -46,6 +50,7 @@ More tools:
 - A timeline shows every stage from choosing the folder to “Review”: what has run, what is running and what is still open; it stays after the run. The next step (Choose folder → Analyze → Sort) is highlighted.
 - **Reset to defaults** puts all settings back (similarity 6, groups on, analysis depth normal, CPU 75 %, RAM 25 %, GPU 80 %).
 - Log viewer: every decision with its reason, filterable, can be copied and saved; additionally `.tidyframe/log.txt` in the folder.
+- Light and dark in seventeen colour themes (Graphite, Instrument, Steel blue, Windows 11, Monochrome, Petrol, Arctic, One Dark Pro, Harbor, Islands, Flow, Mint, Blue, Gold, Coral, Plum, Nova; Flow also moves softly); TidyFrame starts light, “Like Windows” follows the setting of Windows. The choice is kept.
 - English and German (UI and folder names); switch with EN/DE or `--lang de`.
 - Command line with a live dashboard for scripts.
 - The window opens completely visible on displays from 13 to 27 inch, its content scales in proportion, and it comes back into view after a display change (Windows).

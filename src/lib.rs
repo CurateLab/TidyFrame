@@ -15,6 +15,7 @@ pub mod quality;
 pub mod raw;
 pub mod resources;
 pub mod review;
+pub mod palette;
 pub mod theme;
 pub mod scan;
 pub mod update;
