@@ -1,6 +1,6 @@
 [package]
 name = "tidyframe"
-version = "0.4.6"
+version = "0.5.0"
 edition = "2021"
 description = "Offline photo sorter: duplicates, similar images, broken files, automatic content groups"
 license = "MIT"
