@@ -6,9 +6,9 @@ Offline photo sorter written in Rust. Finds duplicates by **content** (never by 
 
 *After “Analyze” (demo pictures): the groups TidyFrame found by itself and what would be moved. Nothing has been changed yet.*
 
-![The same window in the dark mode with the Appearance menu open](docs/images/gui-dark.png)
+![The same window in the dark mode with the menu Design open](docs/images/gui-dark.png)
 
-*Six colour themes, each light and dark: button “Appearance”.*
+*Seventeen colour themes, each light and dark: button “Design”, or `F12` for the next one.*
 
 ## What TidyFrame does
 
