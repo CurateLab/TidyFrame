@@ -257,7 +257,7 @@ impl App {
             .corner_radius(14.0)
             .shadow(egui::Shadow { offset: [0, 12], blur: 40, spread: 0, color: Color32::from_black_alpha(150) });
         egui::Modal::new(egui::Id::new("criteria")).frame(frame).backdrop_color(Color32::from_black_alpha(170)).show(ctx, |ui| {
-            let w = 640.0;
+            let w = (ctx.screen_rect().width() - 24.0).min(640.0);
             ui.set_width(w);
             ui.spacing_mut().item_spacing.y = 0.0;
             // Header
@@ -269,67 +269,69 @@ impl App {
             });
             let (r, _) = ui.allocate_exact_size(Vec2::new(w, 1.0), egui::Sense::hover());
             ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0_f32, theme::border()));
-            // Body
-            egui::Frame::new().inner_margin(egui::Margin::symmetric(24, 18)).show(ui, |ui| {
-                ui.set_width(w - 48.0);
-                let always = tr(l, "immer", "always");
-                theme::section(ui, tr(l, "Aufräumen", "Tidy up"), |ui| {
-                    theme::option_row(ui, None, tr(l, "Exakte Kopien und defekte Dateien", "Exact copies and broken files"), tr(l, "Byte-gleiche Dateien und Bilder, die sich nicht öffnen lassen.", "Byte-identical files and images that cannot be opened."), true, always);
-                    theme::row_divider(ui);
-                    theme::option_row(ui, Some(&mut self.similar_on), tr(l, "Ähnliche Bilder", "Similar images"), tr(l, "Serienbilder, bearbeitete und verkleinerte Fassungen desselben Fotos.", "Bursts, edited and resized versions of the same photo."), true, always);
-                    theme::row_divider(ui);
-                    theme::option_row(ui, Some(&mut self.by_class), tr(l, "Nach Bildinhalt gruppieren", "Group by content"), tr(l, "Ein lokales KI-Modell (CLIP) fasst ähnliche Motive zu benannten Gruppen zusammen.", "A local AI model (CLIP) puts similar subjects into named groups."), true, always);
-                });
-                ui.add_space(18.0);
-                theme::section(ui, tr(l, "Unbrauchbare Fotos", "Unusable photos"), |ui| {
-                    theme::option_row(ui, Some(&mut self.cull), tr(l, "Technisch unbrauchbare Fotos finden", "Find technically unusable photos"), tr(l, "Gemessen, ohne KI. Danach prüfst du jedes Foto selbst.", "Measured, no AI. You then review every photo yourself."), true, always);
-                    let on = self.cull;
-                    let s = &mut self.cull_settings;
-                    let crit: [(&mut bool, &str, &str); 5] = [
-                        (&mut s.blur, tr(l, "Unscharf", "Blurred"), tr(l, "Nirgends im Bild scharf. Ein gewollt unscharfer Hintergrund zählt nicht.", "Sharp nowhere. A deliberately blurred background does not count.")),
-                        (&mut s.shake, tr(l, "Verwackelt", "Shaken"), tr(l, "Bewegungsunschärfe in eine Richtung.", "Motion blur in one direction.")),
-                        (&mut s.dark, tr(l, "Stark unterbelichtet", "Badly underexposed"), tr(l, "Selbst die hellsten Stellen bleiben fast schwarz.", "Even the brightest parts stay almost black.")),
-                        (&mut s.bright, tr(l, "Stark überbelichtet", "Badly overexposed"), tr(l, "Große Teile des Bildes ausgefressen weiß.", "Large parts of the photo blown out white.")),
-                        (&mut s.misfire, tr(l, "Fehlauslösung", "Misfire"), tr(l, "Fast einfarbig, schwarz oder ohne erkennbaren Inhalt.", "Almost one colour, black or without visible content.")),
-                    ];
-                    for (flag, t, d) in crit {
+            // Body: scrolls where the window is lower than the dialog, so that title and buttons stay in sight
+            egui::ScrollArea::vertical().max_height((ctx.screen_rect().height() - 190.0).max(120.0)).show(ui, |ui| {
+                egui::Frame::new().inner_margin(egui::Margin::symmetric(24, 18)).show(ui, |ui| {
+                    ui.set_width(w - 48.0);
+                    let always = tr(l, "immer", "always");
+                    theme::section(ui, tr(l, "Aufräumen", "Tidy up"), |ui| {
+                        theme::option_row(ui, None, tr(l, "Exakte Kopien und defekte Dateien", "Exact copies and broken files"), tr(l, "Byte-gleiche Dateien und Bilder, die sich nicht öffnen lassen.", "Byte-identical files and images that cannot be opened."), true, always);
                         theme::row_divider(ui);
-                        ui.horizontal(|ui| {
-                            ui.add_space(20.0);
-                            ui.vertical(|ui| {
-                                theme::option_row(ui, Some(flag), t, d, on, always);
-                            });
-                        });
-                    }
-                    theme::row_divider(ui);
-                    egui::Frame::new().inner_margin(egui::Margin { left: 32, right: 12, top: 12, bottom: 12 }).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        let dim = |c: Color32| if on { c } else { c.gamma_multiply(0.45) };
-                        if self.cull_custom.is_some() {
+                        theme::option_row(ui, Some(&mut self.similar_on), tr(l, "Ähnliche Bilder", "Similar images"), tr(l, "Serienbilder, bearbeitete und verkleinerte Fassungen desselben Fotos.", "Bursts, edited and resized versions of the same photo."), true, always);
+                        theme::row_divider(ui);
+                        theme::option_row(ui, Some(&mut self.by_class), tr(l, "Nach Bildinhalt gruppieren", "Group by content"), tr(l, "Ein lokales KI-Modell (CLIP) fasst ähnliche Motive zu benannten Gruppen zusammen.", "A local AI model (CLIP) puts similar subjects into named groups."), true, always);
+                    });
+                    ui.add_space(18.0);
+                    theme::section(ui, tr(l, "Unbrauchbare Fotos", "Unusable photos"), |ui| {
+                        theme::option_row(ui, Some(&mut self.cull), tr(l, "Technisch unbrauchbare Fotos finden", "Find technically unusable photos"), tr(l, "Gemessen, ohne KI. Danach prüfst du jedes Foto selbst.", "Measured, no AI. You then review every photo yourself."), true, always);
+                        let on = self.cull;
+                        let s = &mut self.cull_settings;
+                        let crit: [(&mut bool, &str, &str); 5] = [
+                            (&mut s.blur, tr(l, "Unscharf", "Blurred"), tr(l, "Nirgends im Bild scharf. Ein gewollt unscharfer Hintergrund zählt nicht.", "Sharp nowhere. A deliberately blurred background does not count.")),
+                            (&mut s.shake, tr(l, "Verwackelt", "Shaken"), tr(l, "Bewegungsunschärfe in eine Richtung.", "Motion blur in one direction.")),
+                            (&mut s.dark, tr(l, "Stark unterbelichtet", "Badly underexposed"), tr(l, "Selbst die hellsten Stellen bleiben fast schwarz.", "Even the brightest parts stay almost black.")),
+                            (&mut s.bright, tr(l, "Stark überbelichtet", "Badly overexposed"), tr(l, "Große Teile des Bildes ausgefressen weiß.", "Large parts of the photo blown out white.")),
+                            (&mut s.misfire, tr(l, "Fehlauslösung", "Misfire"), tr(l, "Fast einfarbig, schwarz oder ohne erkennbaren Inhalt.", "Almost one colour, black or without visible content.")),
+                        ];
+                        for (flag, t, d) in crit {
+                            theme::row_divider(ui);
                             ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new(tr(l, "Eigene Schwellen aus der Prüfansicht", "Own thresholds from the review")).size(14.5).color(dim(theme::accent())));
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui.add_enabled(on, egui::Button::new(tr(l, "Zurücksetzen", "Reset"))).clicked() {
-                                        self.cull_custom = None;
-                                    }
-                                });
-                            });
-                        } else {
-                            ui.horizontal(|ui| {
+                                ui.add_space(20.0);
                                 ui.vertical(|ui| {
-                                    ui.label(egui::RichText::new(tr(l, "Strenge", "Strictness")).size(14.5).color(dim(theme::ink())));
-                                    let d = match self.cull_level {
-                                        1 => tr(l, "Nur eindeutig misslungene Fotos.", "Only clearly failed photos."),
-                                        2 => tr(l, "Ausgewogen, empfohlen.", "Balanced, recommended."),
-                                        _ => tr(l, "Auch grenzwertig weiche Fotos.", "Also borderline soft photos."),
-                                    };
-                                    ui.label(egui::RichText::new(d).size(12.5).color(dim(theme::muted())));
-                                });
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    theme::segmented(ui, &mut self.cull_level, &[(1u8, tr(l, "Locker", "Loose")), (2, tr(l, "Normal", "Normal")), (3, tr(l, "Streng", "Strict"))], on);
+                                    theme::option_row(ui, Some(flag), t, d, on, always);
                                 });
                             });
                         }
+                        theme::row_divider(ui);
+                        egui::Frame::new().inner_margin(egui::Margin { left: 32, right: 12, top: 12, bottom: 12 }).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            let dim = |c: Color32| if on { c } else { c.gamma_multiply(0.45) };
+                            if self.cull_custom.is_some() {
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new(tr(l, "Eigene Schwellen aus der Prüfansicht", "Own thresholds from the review")).size(14.5).color(dim(theme::accent())));
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        if ui.add_enabled(on, egui::Button::new(tr(l, "Zurücksetzen", "Reset"))).clicked() {
+                                            self.cull_custom = None;
+                                        }
+                                    });
+                                });
+                            } else {
+                                ui.horizontal(|ui| {
+                                    ui.vertical(|ui| {
+                                        ui.label(egui::RichText::new(tr(l, "Strenge", "Strictness")).size(14.5).color(dim(theme::ink())));
+                                        let d = match self.cull_level {
+                                            1 => tr(l, "Nur eindeutig misslungene Fotos.", "Only clearly failed photos."),
+                                            2 => tr(l, "Ausgewogen, empfohlen.", "Balanced, recommended."),
+                                            _ => tr(l, "Auch grenzwertig weiche Fotos.", "Also borderline soft photos."),
+                                        };
+                                        ui.label(egui::RichText::new(d).size(12.5).color(dim(theme::muted())));
+                                    });
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        theme::segmented(ui, &mut self.cull_level, &[(1u8, tr(l, "Locker", "Loose")), (2, tr(l, "Normal", "Normal")), (3, tr(l, "Streng", "Strict"))], on);
+                                    });
+                                });
+                            }
+                        });
                     });
                 });
             });
@@ -737,6 +739,9 @@ impl eframe::App for App {
             f.update(ctx);
         }
         self.look.follow_windows(ctx);
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F12)) {
+            self.look.next(ctx);
+        }
         crate::config::set_lang(self.lang);
         self.poll_update_check(ctx);
         if self.last_sample.elapsed() > Duration::from_millis(1000) {
@@ -991,7 +996,7 @@ impl App {
         // Analyze / Sort live in the folder panel only (one place, next to the folder).
         ui.selectable_value(&mut self.lang, Lang::En, "EN");
         ui.selectable_value(&mut self.lang, Lang::De, "DE");
-        ui.menu_button(tr(l, "Darstellung", "Appearance"), |ui| self.look.menu(ui, |de, en| tr(l, de, en)));
+        ui.menu_button("Design", |ui| self.look.menu(ui, |de, en| tr(l, de, en)));
         ui.checkbox(&mut self.show_log, tr(l, "Protokoll", "Log"));
         let label = if self.update_running { tr(l, "Suche Updates …", "Checking …") } else { tr(l, "Nach Updates suchen", "Check for updates") };
         if ui

@@ -66,7 +66,7 @@ mod colours {
 }
 pub use colours::*;
 
-/// What the user chose under "Appearance", kept in `%APPDATA%\TidyFrame\appearance.json`.
+/// What the user chose under "Design", kept in `%APPDATA%\TidyFrame\appearance.json`.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Look {
@@ -113,18 +113,22 @@ impl Look {
     pub fn menu(&mut self, ui: &mut egui::Ui, name: impl Fn(&'static str, &'static str) -> &'static str) {
         let (mut mode, mut colors) = (Mode::from_id(&self.mode), palette::index(&self.colors));
         let before = (mode, colors);
-        for m in Mode::ALL {
-            let text = match m {
-                Mode::Light => name("Hell", "Light"),
-                Mode::Dark => name("Dunkel", "Dark"),
-                Mode::System => name("Wie Windows", "Like Windows"),
-            };
-            ui.radio_value(&mut mode, m, text);
-        }
+        ui.horizontal(|ui| {
+            for m in Mode::ALL {
+                let text = match m {
+                    Mode::Light => name("Hell", "Light"),
+                    Mode::Dark => name("Dunkel", "Dark"),
+                    Mode::System => name("Wie Windows", "Like Windows"),
+                };
+                if design_mark(ui, mode == m, text).clicked() {
+                    mode = m;
+                }
+            }
+        });
         ui.separator();
         // Two columns: one would be higher than a small window.
         let half = palette::ALL.len().div_ceil(2);
-        egui::Grid::new("colours").num_columns(2).spacing([14.0, 5.0]).show(ui, |ui| {
+        egui::Grid::new("designs").num_columns(2).spacing([18.0, 4.0]).show(ui, |ui| {
             for (i, p) in (0..half).flat_map(|i| [i, i + half]).filter_map(|i| Some((i, palette::ALL.get(i)?))) {
                 let german = match p.id {
                     "graphit" => "Graphit",
@@ -139,18 +143,31 @@ impl Look {
                     "plum" => "Pflaume",
                     _ => p.name,
                 };
-                ui.radio_value(&mut colors, i, name(german, p.name));
+                if design_mark(ui, colors == i, name(german, p.name)).clicked() {
+                    colors = i;
+                }
                 if i >= half {
                     ui.end_row();
                 }
             }
         });
+        ui.separator();
+        if design_next(ui, name("Nächstes Design", "Next design")).clicked() {
+            colors = (colors + 1) % palette::ALL.len();
+        }
         if before != (mode, colors) {
             self.mode = mode.id().into();
             self.colors = palette::ALL[colors].id.into();
             self.use_it(ui.ctx());
             self.save();
         }
+    }
+
+    /// F12: the next design, shown and kept at once.
+    pub fn next(&mut self, ctx: &egui::Context) {
+        self.colors = palette::ALL[(palette::index(&self.colors) + 1) % palette::ALL.len()].id.into();
+        self.use_it(ctx);
+        self.save();
     }
 }
 
@@ -405,4 +422,37 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, options:
             *value = *v;
         }
     }
+}
+
+/// An entry of the menu "Design", drawn the same in all tools: a ring, with a dot when chosen.
+pub fn design_mark(ui: &mut egui::Ui, on: bool, name: &str) -> egui::Response {
+    ui.scope(|ui| {
+        let ring = egui::Stroke::new(1.2_f32, ui.visuals().text_color().gamma_multiply(0.65));
+        let dot = ui.visuals().hyperlink_color;
+        let w = &mut ui.visuals_mut().widgets;
+        for s in [&mut w.noninteractive, &mut w.inactive, &mut w.hovered, &mut w.active] {
+            s.bg_fill = egui::Color32::TRANSPARENT;
+            s.bg_stroke = ring;
+        }
+        let r = ui.radio(on, name);
+        if on {
+            let size = ui.spacing().icon_width;
+            let middle = egui::pos2(r.rect.left() + size / 2.0, r.rect.center().y);
+            ui.painter().circle_filled(middle, size / 4.0, dot);
+        }
+        r
+    })
+    .inner
+}
+
+/// The last entry of the menu "Design", plain like the others.
+pub fn design_next(ui: &mut egui::Ui, name: &str) -> egui::Response {
+    ui.scope(|ui| {
+        let s = &mut ui.visuals_mut().widgets.inactive;
+        s.weak_bg_fill = egui::Color32::TRANSPARENT;
+        s.bg_stroke = egui::Stroke::NONE;
+        let wide = egui::vec2(ui.available_width(), 0.0);
+        ui.add(egui::Button::new(name).shortcut_text("F12").min_size(wide))
+    })
+    .inner
 }
